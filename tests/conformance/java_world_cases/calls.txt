@@ -1,0 +1,98 @@
+//# later-call-of-the-same-method
+package p;
+class A { static final int k = 1; static final int q = 1;  void m() { final int k = 2; final java.lang.String q = "a"; M.f(M.b ? new @An(v = k) Q<>() { } : null); M.f(M.b ? null : new @An(v = q) Q<>() { }); } }
+class Q<Z> { } class Q2<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# earlier-call-of-the-same-method
+package p;
+class A { static final int k = 1; static final int q = 1;  void m() { final int k = 2; final java.lang.String q = "a"; M.f(M.b ? null : new @An(v = q) Q<>() { }); M.f((M.b ? new @An(v = k) Q<>() { } : new @An(v = k) Q<>() { })); } }
+class Q<Z> { } class Q2<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# call-with-another-class
+package p;
+class A { static final int k = 1; static final int q = 1;  void m() { final int k = 2; final java.lang.String q = "a"; M.f(M.b ? new @An(v = k) Q2<>() { } : null); M.f(M.b ? null : new @An(v = q) Q<>() { }); } }
+class Q<Z> { } class Q2<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static Q<java.lang.String> f(Q<java.lang.String> z) { return z; } static Q2<java.lang.String> f(Q2<java.lang.String> z) { return z; } static java.lang.Object g(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static Q<java.lang.String> f(Q<java.lang.String> z) { return z; } static <Z> Q2<Z> f(Q2<Z> z) { return z; } static <Z> Z g(Z z) { return z; } }
+//# call-of-another-method
+package p;
+class A { static final int k = 1; static final int q = 1;  void m() { final int k = 2; final java.lang.String q = "a"; M.g(M.b ? new @An(v = k) Q2<>() { } : null); M.f(M.b ? null : new @An(v = q) Q<>() { }); } }
+class Q<Z> { } class Q2<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static Q<java.lang.String> f(Q<java.lang.String> z) { return z; } static Q2<java.lang.String> f(Q2<java.lang.String> z) { return z; } static java.lang.Object g(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static Q<java.lang.String> f(Q<java.lang.String> z) { return z; } static <Z> Q2<Z> f(Q2<Z> z) { return z; } static <Z> Z g(Z z) { return z; } }
+//# call-with-another-number-of-arguments
+package p;
+class A { static final int k = 1; static final int q = 1;  void m() { final int k = 2; final java.lang.String q = "a"; M.f(1, M.b ? new @An(v = k) Q<>() { } : null); M.f(M.b ? null : new @An(v = q) Q<>() { }); } }
+class Q<Z> { } class Q2<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } static java.lang.Object f(int i, java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } static <Z> Z f(int i, Z z) { return z; } }
+//# call-of-an-own-method
+package p;
+class A { static final int k = 1; static final int q = 1; static java.lang.Object f(java.lang.Object z) { return z; } void m() { final int k = 2; final java.lang.String q = "a"; f(M.b ? new @An(v = k) Q<>() { } : null); f(M.b ? new @An(v = q) Q<>() { } : null); } }
+class Q<Z> { } class Q2<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# call-of-a-method-with-one-name-in-two-classes
+package p;
+class A { static final int k = 1; static final int q = 1; static java.lang.Object f(java.lang.Object z) { return z; } void m() { final java.lang.String q = "a"; f(M.b ? new @An(v = q) Q<>() { } : null); } class B extends Out { static final int k = 1; void n() { final int k = 2; f(M.b ? new @An(v = k) Q<>() { } : null); } } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out { static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out { static <Z> Z f(Z z) { return z; } }
+//# type-of-a-call-that-a-parent-may-give
+package p;
+class A extends Out { static final int k = 1; static final int q = 1; void m() { final java.lang.String q = "a"; final int k = 2; M.f(M.b ? new @An(v = k) Q<>() { } : null); M.f(M.b ? new @An(v = q) Q<>() { } : null); } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } }
+class Q<Z> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out {  }
+//# call-beside-a-variable-without-a-type
+package p;
+class A { static final int k = 1; static final int q = 1; static <Z> Z g(Z z, java.util.function.Consumer<Z> c) { return z; } java.lang.Object z = switch (1) { default -> { if (false) { final java.lang.String q = "a"; final int k = 2; var j = j = null; M.f(M.b ? new @An(v = k) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# call-of-a-method-with-one-name-in-a-class-and-its-member
+package p;
+class A { static final int q = 1; static java.lang.Object f(java.lang.Object z) { return z; } void m() { final java.lang.String q = "a"; f(M.b ? new B.@An(v = q) Q<>() { } : null); } static class B extends Out { static class Q<Z> { } static final int k = 1; void n() { final int k = 2; f(M.b ? new @An(v = k) Q<>() { } : null); } } }
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out { static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out { static <Z> Z f(Z z) { return z; } }

@@ -1,0 +1,161 @@
+//# own-type-java-behind-an-import-and-the-annotation-documented
+package p;
+import java.lang.annotation.Target; import java.lang.annotation.ElementType; import p.A.java;
+class A { static class java { static class lang { enum String { X }  static class annotation { @interface Documented { } } } } <T extends java.lang.String> void m() { class T { static final String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @Target(ElementType.TYPE_USE) @java.lang.annotation.Documented @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# own-type-java-behind-a-static-import-and-the-annotation-documented
+package p;
+import java.lang.annotation.Target; import java.lang.annotation.ElementType; import static p.A.java;
+class A { static class java { static class lang { enum String { X }  static class annotation { @interface Documented { } } } } <T extends java.lang.String> void m() { class T { static final String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @Target(ElementType.TYPE_USE) @java.lang.annotation.Documented @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# own-type-java-behind-an-import-on-demand-and-the-annotation-documented
+package p;
+import java.lang.annotation.Target; import java.lang.annotation.ElementType; import p.A.*;
+class A { static class java { static class lang { enum String { X }  static class annotation { @interface Documented { } } } } <T extends java.lang.String> void m() { class T { static final String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @Target(ElementType.TYPE_USE) @java.lang.annotation.Documented @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# java-lang-string-beside-an-own-enum-string
+package p;
+import java.lang.annotation.Target; import java.lang.annotation.ElementType; 
+class A { enum String { X } <T extends String> void m() { class T { static final java.lang.String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @Target(ElementType.TYPE_USE) @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# string-that-no-import-brings-beside-an-own-enum-string
+package p;
+import java.lang.annotation.Target; import java.lang.annotation.ElementType; 
+class A { enum String { X; static void m() { final java.lang.String X = "s"; M.f(M.b ? new @An(v = X) Q<>() { } : null); } } }
+class Q<Z> { } @Target(ElementType.TYPE_USE) @interface An { String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# string-that-a-static-import-brings
+package p;
+import static p.A.String;
+class A { enum String { X } <T extends String> void m() { class T { static final java.lang.String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# string-that-a-static-import-of-a-method-does-not-bring
+package p;
+import static p.A.String;
+class A { static void String() { } static class B { enum String { X } static final java.lang.String X = "s"; } <T extends B.String> void m() { class T { static final java.lang.String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# string-and-an-import-on-demand-with-another
+package p;
+import p.A.*;
+class A { enum Strin { X } enum String { X } static final java.lang.String k = "s"; <T extends String> void m() { class T { static final java.lang.String X = "s"; } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# java-lang-string-that-inherits-an-own-enum
+package p;
+import java.lang.annotation.Target; import java.lang.annotation.ElementType; 
+class A { enum String { X; void m() { final var X = "s"; M.f(M.b ? new @An(v = X) Q<>() { } : null); } } }
+class Q<Z> { } @Target(ElementType.TYPE_USE) @java.lang.annotation.Documented @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static Object f(Object z) { return z; } }
+//@ java.java
+package p; class java { static class lang extends A { static class annotation { @interface Documented { } } } }
+//# string-that-a-static-import-may-not-bring
+package p;
+import static p.U.String;
+class A { static final int k = 1; void m() { final var k = "s"; M.f(M.b ? new @An(v = k) Q<>() { } : null); } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ U.java
+package p; class U { static void String() { } }
+//# own-enum-string-behind-a-static-import-on-demand
+package p;
+import static p.A.java.*;
+class A { static class java { enum Strings { X; void m() { final var X = "s"; M.f(M.b ? new @An(v = X) Q<>() { } : null); } } } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { Strings v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# private-enum-string-and-an-import-on-demand
+package p;
+import p.A.*;
+class A { private enum String { X; void m() { final var X = "s"; M.f(M.b ? new @An(v = X) Q<>() { } : null); } } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# element-of-a-type-that-a-parent-may-give
+package p;
+class P { enum String { X; void m() { final var X = "s"; M.f(M.b ? new @A.An(v = X) Q<>() { } : null); } } }
+class A extends Out { @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { String v(); } }
+class Q<Z> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Out.java
+package p; class Out {  }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out extends P { }
+//# enum-constants-of-two-enums
+package p;
+class A { <T extends E> void m() { enum T { X } M.f(M.b ? new @An(v = T.X) Q<>() { } : null); } }
+class Q<Z> { } enum E { X } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { E v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# constant-of-an-enum-and-a-variable-without-a-type
+package p;
+enum E { k; int z = switch (1) { default -> { if (false) { var k = k = 1; M.f(M.b ? new @An(v = k) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { E v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# parent-java-lang-object
+package p;
+class B0 { static final int k = 1; static class A extends java.lang.Object { static final java.lang.String s = "s"; @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } void m() { final int k = 2; M.f(M.b ? new @An(v = k) Q<>() { } : null); } } }
+class Q<Z> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# parent-object-of-the-package
+package p;
+class B0 { static final int k = 1; static class A extends Object { @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } void m() { final int k = 2; M.f(M.b ? new @An(v = k) Q<>() { } : null); } } }
+class Q<Z> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Object.java
+package p; class Object { static final int k = 9; }
+//# own-enum-string-is-no-constant
+package p;
+import p.A.String;
+class A { enum String { X } static final java.lang.String k = "s"; void m() { final String k = U.s; M.f(M.b ? new @An(v = k) Q<>() { } : null); } }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { java.lang.String v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ U.java
+package p; class U { static final A.String s = A.String.X; }

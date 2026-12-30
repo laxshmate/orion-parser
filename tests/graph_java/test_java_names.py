@@ -23,7 +23,7 @@ TOOLS = REPO / "tools" / "conformance"
 sys.path.insert(0, str(TOOLS))
 
 from check_java_names import compare, compile_oracle, oracle, read_answers, rules  # noqa: E402
-from java_scope_cases import read_cases  # noqa: E402
+from java_scope_cases import read_cases, read_worlds  # noqa: E402
 
 CASES = read_cases()
 ANSWERS = read_answers(Path(__file__).parent / "answers.txt")
@@ -70,6 +70,27 @@ def test_javac_still_says_so(tmp_path):
                           env={**env, "PYTHONUTF8": "1"})
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-1000:]
     assert (tmp_path / "answers.txt").read_bytes() == (Path(__file__).parent / "answers.txt").read_bytes()
+
+
+def test_the_cases_with_other_files():
+    """What javac says of them is asked by check_java_names.py; here only that the graphs are whole."""
+    worlds = read_worlds()
+    assert len(worlds) >= 140
+    for source, others in worlds.values():
+        assert others and all("M.java" in files for files in others)
+        graph(source, "Case.java")
+
+
+@pytest.mark.parametrize("before, decided", [("pr(x -> { %s }, j);", False), ("%s", True)], ids=["dropped-lambda", "block"])
+def test_a_call_that_javac_may_not_look_at_decides_no_other_call(before, decided):
+    """javac 21 drops the body of a lambda beside an argument without a type, and does not say that it is wrong."""
+    call = "M.f(b ? new @An(v = {}) Q<>() {{ }} : null);"
+    g = graph("""class A { static boolean b; static final int k = 1, q = 1; static <X> void pr(java.util.function.Predicate<X> f, X x) { }
+        Object z = switch (1) { default -> { if (false) { final String q = "a"; final int k = 2; var j = j = null; %s %s } yield 1; } }; }
+        class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }"""
+              % (before % call.format("q"), call.format("k")))
+    use = [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] == "k"][-1]
+    assert (g.nodes[target(g, use)[0]]["kind"] != M.UNRESOLVED) == decided
 
 
 def test_ids_and_qualified_names():

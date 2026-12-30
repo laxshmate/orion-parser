@@ -129,7 +129,7 @@ class Types:
         if kind.what == above.what and kind.dimensions == above.dimensions and kind.arguments == ():
             return True                         # without type arguments (an unchecked conversion)
         if above.arguments != ():
-            return False
+            return not kind.dimensions and not above.dimensions and self.extends(kind, above)
         if above.dimensions:                    # (a primitive type as an element is a type of its own)
             return kind.dimensions >= above.dimensions and above.what not in K.PRIMITIVE and (
                 kind.what not in K.PRIMITIVE or kind.dimensions > above.dimensions) and self.fits(
@@ -146,6 +146,22 @@ class Types:
             if hasattr(current, "members") and id(current) not in seen:
                 seen.add(id(current))
                 pending += self.supers(current)
+        return False
+
+    def extends(self, kind, above):
+        """Is the type, with its type arguments, written behind a class of the file without type variables that it is or extends?"""
+        pending, seen = [kind.what], set()
+        while pending:
+            cls = pending.pop()
+            if not hasattr(cls, "members") or cls.params or cls in seen:
+                continue
+            seen.add(cls)
+            for parent in cls.parents:
+                found = self.written(parent, 0, cls.header) if parent.__class__ in (str, dict) else None
+                if found is not None:
+                    if found == above and None not in (found.arguments, above.arguments):
+                        return True
+                    pending.append(found.what)
         return False
 
     def top(self, kinds, count):

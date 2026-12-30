@@ -724,6 +724,8 @@ class _Builder:
         _, state, first, detail = parts[0]
         if first.__class__ is _Var and first.untyped:
             return _ERRONEOUS if state is _FOUND else _PERHAPS
+        if first.__class__ is _Var and len(names) > 1:
+            return None                         # behind this variable, or a field that is inherited instead, stands no constant
         if state is not _FOUND and len(names) > 1:  # (behind a field that is inherited or imported stands no constant)
             state, first, detail = self.find(names[0], scope, "types")
         if state is not _FOUND:
@@ -852,10 +854,9 @@ class _Builder:
         """An annotation of the interface is on a type: javac accepts that only behind java.lang.annotation.Target."""
         targets = [item["name"] for item in cls.ast["modifiers"] if item.__class__ is dict
                    and item["name"].rsplit(".", 1)[-1] == "Target"]
-        if targets == ["java.lang.annotation.Target"] and self.find_type("java", cls.header)[0] is _NOWHERE:
-            if self.names.prove("java"):
-                self.elements.clear()
-                self.again = self.again or self.undecided or self.from_object
+        if targets == ["java.lang.annotation.Target"] and self.names.prove("java"):
+            self.elements.clear()
+            self.again = self.again or self.undecided or self.untyped.met or self.from_object
 
     def wanted(self, annotation, element, scope):
         """What ``element_types`` says of an element of an annotation, None when the annotation is not one of the file."""
@@ -921,7 +922,7 @@ class _Builder:
             if found.__class__ is not _Var:
                 if found is not K.UNKNOWN and found is not _PERHAPS:
                     return None
-                unknown[id(node)] = None if found is _PERHAPS else self.samples(node, scope)
+                unknown[id(node)] = self.samples(node, scope)   # (without a type it gives no constant)
                 return K.UNKNOWN
             constant = yield self.constant_value(found)
             if constant is K.UNKNOWN:           # if it is a constant, its type is known
@@ -1207,9 +1208,8 @@ class _Builder:
             alone = _ERRONEOUS if var.untyped else var
 
             def mean(node):
-                first, _, behind = node["name"].partition(".")
-                if first == name:
-                    return None if behind and not var.untyped else alone    # behind a variable stands no constant
+                if node["name"].split(".", 1)[0] == name:
+                    return alone
                 return _PERHAPS if self.untyped_name(node, scope) else K.UNKNOWN
 
             known = self.standing[key] = self.all_suit(self.annotation_values(place.annotation, place.scope), mean)
@@ -2141,6 +2141,8 @@ class _Builder:
     def call_key(self, node, ctx):
         """What decides which method is chosen, when it is plain to see: the name and the arguments, all of them ``null``, other
         literals or ``new C<>()`` without arguments of its own, also behind ``( )`` and ``? :``.  None otherwise."""
+        if ctx.cls is None:                     # an annotation outside of every class: javac rejects a call there
+            return None
         if node.get("receiver") is not None or node.get("qualifier") is not None or node["type"] not in ("MethodInvocation", "NewClass"):
             return None
         if node["type"] == "NewClass":

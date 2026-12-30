@@ -48,7 +48,7 @@ from orionparser.graph import model as M  # noqa: E402
 from orionparser.graph.java_builder import build_java_graph  # noqa: E402
 from orionparser.languages.java.pipeline import JavaPipeline  # noqa: E402
 from check_java_modules import source_archive  # noqa: E402
-from java_scope_cases import FOLDER, read_cases  # noqa: E402
+from java_scope_cases import FOLDER, read_cases, read_worlds  # noqa: E402
 
 EXPORTS = [flag for package in ("api", "code", "tree", "util")
            for flag in ("--add-exports", f"jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED")]
@@ -816,6 +816,67 @@ def compare_open(source, tree, g, answers):
     return problems
 
 
+# reasons that say "another file may decide it otherwise", when the file has a declaration that it can be
+_VARIABLES = LOCALS - {"TYPE_PARAMETER"} | {"FIELD", "ENUM_CONSTANT"}
+_NOT_DECIDED = {J.REASON_METHOD, J.REASON_HEAD, J.REASON_INHERITED}
+
+
+def ask_world_cases(jdk, classes, folder):
+    """[(name, source, tree, Worlds of javac's lines)] of tests/conformance/java_world_cases: javac accepts the file with each of
+    the worlds of other files."""
+    cases, groups, pipeline = read_worlds(), [], JavaPipeline()
+    for name, (source, worlds) in cases.items():
+        for number, files in enumerate(worlds):
+            where = folder / f"{name}-{number}"
+            where.mkdir(parents=True)
+            for file, text in {"Case.java": source, **files}.items():
+                (where / file).write_bytes(text.encode("utf-8"))
+            groups.append("+".join(f"{name}-{number}/{file}" for file in ("Case.java", *files)))
+    oracle(jdk, classes, ["--release", "--separate", *groups], folder / "answers.txt", memory="1g", cwd=folder)
+    spans, errors = blocks(folder / "answers.txt")
+    if errors:
+        raise RuntimeError(f"javac rejects {errors[:3]}")
+    return [(name, source, pipeline.parse(source), Worlds(lines_of(folder / "answers.txt", spans[f"{name}-{number}/Case.java"])
+                                                          for number in range(len(worlds))))
+            for name, (source, worlds) in cases.items()]
+
+
+class Worlds(list):
+    """javac's lines for one file, with each of several worlds of other files."""
+
+
+def compare_worlds(source, tree, g, answers):
+    """Problems of a graph: what it decides has to be right in every world, and it may leave a variable of the file open only when
+    the worlds have two answers (and the capture of a variable only when it is captured in one of them)."""
+    ends = {data["range"][1]: node for node, data in g.nodes(data=True) if data["kind"] == M.USE}
+    meant = [{int(row[1]): tuple(row[2:5]) for row in lines if row[0] == "n" and int(row[1]) in ends and row[4][0] != "@"}
+             for lines in answers]
+    captured = [{int(row[1]) for row in lines if row[0] == "c"} for lines in answers]
+    differ = {end for one in meant for end in one if any(one[end] != other.get(end) for other in meant)}
+    undecided = {place for one in captured for place in one if any(place not in other for other in captured)}
+    problems = []
+    for lines in answers:
+        problems += [p for p in compare(source, tree, g, lines)[0] if not (
+            p.split(":")[0].isdigit() and int(p.split(":")[0]) in differ | undecided
+            or p.endswith(f" of this file, the graph leaves it open: {J.REASON_OUTSIDE}"))]     # an import on demand
+    for end, node in ends.items():
+        found = [g.nodes[v] for _, v, data in g.out_edges(node, data=True) if data["layer"] == M.REF]
+        reason = found[0].get("reason") if len(found) == 1 else None
+        if end in differ and reason is None:
+            problems.append(f"{end}: the worlds have {sorted({str(one.get(end)) for one in meant})}, the graph decides it")
+        _, kind, place = meant[0].get(end, ("", "", "-"))
+        if end not in differ and reason in _NOT_DECIDED and place[0] == "=" and (
+                kind in _VARIABLES or reason == J.REASON_METHOD and kind not in ("METHOD", "CONSTRUCTOR")):
+            problems.append(f"{end}: {meant[0][end]} in every world, the graph leaves it open: {reason}")
+    for node, data in g.nodes(data=True):
+        if data["kind"] == M.VAR and ("captured" in data or data.get("captured_undecided")):
+            place, open_ = data["name_range"][0], bool(data.get("captured_undecided"))
+            if open_ != (place in undecided) and not (open_ and place in captured[0]):
+                problems.append(f"{node}: captured {place in captured[0]} and {place in undecided}, the graph says "
+                                f"{'undecided' if open_ else data['captured']}")
+    return problems
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("cases", nargs="*", help="names of cases (default: all)")
@@ -849,6 +910,11 @@ def main():
                     found = J.validate_java_graph(g) + compare_open(code, tree, g, answers_)
                     failed = failed or bool(found)
                     print(f"{name}: javac has two answers, {len(found)} differences", *found, sep="\n    ")
+                for name, code, tree, answers_ in ask_world_cases(args.jdk, stage / "classes", stage / "worlds"):
+                    g = build_java_graph(code, path="Case.java", tree=tree)
+                    found = J.validate_java_graph(g) + compare_worlds(code, tree, g, answers_)
+                    failed = failed or bool(found)
+                    print(f"{name}: {len(answers_)} worlds, {len(found)} differences", *found, sep="\n    ")
     return int(failed)
 
 

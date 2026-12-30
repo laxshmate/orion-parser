@@ -62,7 +62,7 @@ import javax.tools.ToolProvider;
  * Attribution reference for Java SE 21: what every identifier means (Trees.getElement after JavacTask.analyze()).
  *
  * <p>{@code JavaAttrOracle [--patch MODULE=ROOT | --release] [--separate] FILE...}: all files are one compilation;
- * {@code --separate}: one compilation per file (the cases).  {@code @LIST} as a file name reads the names from a file.
+ * {@code --separate}: one compilation per file (the cases), {@code A+B+C}: of several.  {@code @LIST} as a file name reads the names from a file.
  * Run with {@code --add-exports} of com.sun.tools.javac.{api,code,tree,util} of jdk.compiler: "effectively final" and the
  * position {@code JCTree.pos} are not in the public API.
  *
@@ -124,8 +124,9 @@ class JavaAttrOracle {
         if (separate) {
             for (String name : names) {
                 try {
-                    run(options, List.of(name), out);
+                    run(options, List.of(name.split("\\+")), out);
                 } catch (RuntimeException crash) {      // javac itself fails on some programs (java_scope_fuzz.py)
+                    name = name.split("\\+")[0];
                     out.println("error\t" + name + "\t0\tcrash " + crash);
                     out.println("file\t" + name + "\trejected");
                 }

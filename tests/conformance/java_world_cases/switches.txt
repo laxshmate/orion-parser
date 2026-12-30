@@ -1,0 +1,803 @@
+//# object-of-the-package-and-an-int
+package p;
+class A { static boolean b; static final int q = 1; static Object o; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Object.java
+package p; class Object { }
+//# object-with-a-literal-in-the-file
+package p;
+class A { static boolean b; static final int q = 1; static Object o; static Object p = 1; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# object-with-null-in-the-file
+package p;
+class A { static boolean b; static final int q = 1; static Object o; static Object p = null; static Object[] r = { }; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Object.java
+package p; class Object { }
+//# object-of-a-field-with-a-switch
+package p;
+class A { static boolean b; static final int q = 1; static Object o; static Object p = switch (1) { default -> { yield 1; } }; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# object-that-a-method-returns-a-literal-for
+package p;
+class A { static boolean b; static final int q = 1; static Object o; static Object g() { return 1; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# object-with-a-literal-in-a-lambda-and-a-class
+package p;
+class A { static boolean b; static final int q = 1; static Object o; static void g() { class Object { } Object p = new Object(); class B { <Object extends Integer> void h() { Object s = null; } } } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Object.java
+package p; class Object { }
+//# object-of-a-local-class-with-a-literal
+package p;
+class A { static boolean b; static final int q = 1; static Object o; static java.lang.Object g() { class B { static class C { static final int Object = 1; } int Object = 1; } return null; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Object.java
+package p; class Object { }
+//# java-lang-object-behind-a-type-java
+package p;
+class A { static boolean b; static final int q = 1; static java.lang.Object o; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# string-of-the-package-and-a-text
+package p;
+class A { static boolean b; static final int q = 1; static String s; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> "a"; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ String.java
+package p; class String { }
+//# string-with-a-literal-in-the-file
+package p;
+class A { static boolean b; static final int q = 1; static String s = "b"; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> "a"; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# string-of-an-element-with-a-default
+package p;
+class A { static boolean b; static final int q = 1; static String s; @interface B { String v() default "x"; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> "a"; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# strings-of-the-package
+package p;
+class A { static boolean b; static final int q = 1; static String s, t; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> t; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ String.java
+package p; class String { }
+//# call-and-object
+package p;
+class A { static boolean b; static final int q = 1; static java.lang.Object o; static int g() { return 1; } static int g(int i) { return i; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> o; case 2 -> j; default -> g(); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# two-calls-of-one-method
+package p;
+class A { static boolean b; static final int q = 1; static C s; static C g() { return null; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> g(); case 2 -> j; default -> s; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# first-of-two-methods-with-one-name
+package p;
+class A { static boolean b; static final int q = 1; static C s; static C g() { return null; } static D g(int i) { return null; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> g(1); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# generic-method-with-a-name-of-a-class
+package p;
+class A { static boolean b; static final int q = 1; static C s; static <C> C g(C c) { return c; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> g(1); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# subclass-behind-the-class
+package p;
+class A { static boolean b; static final int q = 1; static C c; static E d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D extends C { } class E extends D { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-behind-the-subclass
+package p;
+class A { static boolean b; static final int q = 1; static C c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> d; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D extends C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# two-classes
+package p;
+class A { static boolean b; static final int q = 1; static C c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# interface-and-class
+package p;
+class A { static boolean b; static final int q = 1; static I i; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+interface I { } class D implements I { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-with-a-parent-from-elsewhere
+package p;
+class A { static boolean b; static final int q = 1; static C c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D extends Out { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Out.java
+package p; class Out { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out extends C { }
+//# classes-with-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c; static C<String> d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# equal-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c, d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# wildcards
+package p;
+class A { static boolean b; static final int q = 1; static C<?> c, d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-without-its-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c; static C d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-with-type-arguments-behind-one-without
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c; static C d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> d; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# parent-with-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<String> c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { } class D extends C<String> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# parent-with-other-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> d; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { } class D extends C<String> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# diamond-and-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> new C<>(); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# number-and-int
+package p;
+class A { static boolean b; static final int q = 1; static Number n = 5; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> n; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# int-and-long
+package p;
+class A { static boolean b; static final int q = 1; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> 2L; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# arrays-of-primitive-types
+package p;
+class A { static boolean b; static final int q = 1; static long[] a; static int[] c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# array-of-objects-and-of-a-class
+package p;
+class A { static boolean b; static final int q = 1; static java.lang.Object[] a; static C[] c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# array-of-a-class-and-of-its-subclass
+package p;
+class A { static boolean b; static final int q = 1; static C[] a; static D[] c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D extends C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# array-of-objects-and-of-int
+package p;
+class A { static boolean b; static final int q = 1; static java.lang.Object[] a; static int[] c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# array-of-objects-and-of-arrays-of-int
+package p;
+class A { static boolean b; static final int q = 1; static java.lang.Object[] a; static int[][] c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# sum-of-int-and-long
+package p;
+class A { static boolean b; static final int q = 1; static long l; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> l; case 2 -> j; default -> 1 + l; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# sum-of-int-and-long-behind-an-int
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> i + l; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# minus-of-a-byte
+package p;
+class A { static boolean b; static final int q = 1; static byte y; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; case 3 -> -y; case 4 -> ~y; default -> +y; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# minus-of-a-byte-behind-a-byte
+package p;
+class A { static boolean b; static final int q = 1; static byte y; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> y; case 2 -> j; default -> -y; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# shift-by-a-long
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> i << l; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# shift-of-a-long
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> l << i; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# sum-with-a-text
+package p;
+class A { static boolean b; static final int q = 1; static String s = "a"; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; case 3 -> 1 + s; default -> "" + 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# sum-with-a-text-behind-an-int
+package p;
+class A { static boolean b; static final int q = 1; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> i + "a"; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# comparisons
+package p;
+class A { static boolean b; static final int q = 1; static int i; static String s = "a"; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> b; case 2 -> j; case 3 -> i < 2; case 4 -> i == 1 && b; case 5 -> !b; default -> s instanceof String; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# comparison-behind-an-int
+package p;
+class A { static boolean b; static final int q = 1; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> i < 2; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# operands-of-a-condition
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> l; case 2 -> j; default -> b ? i : l; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# operands-of-a-condition-behind-the-first
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> b ? i : l; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# constant-that-fits-into-a-byte
+package p;
+class A { static boolean b; static final int q = 1; static byte y; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> y; case 2 -> j; default -> b ? y : 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# constant-that-does-not-fit-into-a-byte
+package p;
+class A { static boolean b; static final int q = 1; static byte y; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> y; case 2 -> j; default -> b ? y : 1000; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# int-that-is-no-constant-beside-a-byte
+package p;
+class A { static boolean b; static final int q = 1; static byte y; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> y; case 2 -> j; default -> b ? y : i; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# constant-from-elsewhere-beside-a-byte
+package p;
+class A { static boolean b; static final int q = 1; static byte y; static final int i = U.i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> y; case 2 -> j; default -> b ? y : i; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ U.java
+package p; class U { static final int i = 1; }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ U.java
+package p; class U { static final int i = 1000; }
+//# char-and-short
+package p;
+class A { static boolean b; static final int q = 1; static short h; static char c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> h; case 2 -> j; default -> b ? h : c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# char-and-short-are-int
+package p;
+class A { static boolean b; static final int q = 1; static short h; static char c; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> b ? h : c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# least-upper-bound-of-an-operand
+package p;
+class A { static boolean b; static final int q = 1; static C c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> b ? c : d; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+interface I { } class C implements I { } class D implements I { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# least-upper-bound-is-no-object
+package p;
+class A { static boolean b; static final int q = 1; static C c; static D d; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> b ? c : d; case 2 -> j; default -> 1; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+interface I { } class C implements I { } class D implements I { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# two-types-without-a-common-parent
+package p;
+class A { static boolean b; static final int q = 1; static C c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> b ? c : 1; case 2 -> j; default -> 2L; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# anonymous-class-and-its-class
+package p;
+class A { static boolean b; static final int q = 1; static C c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> new C() { }; case 2 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-and-an-anonymous-class-of-it
+package p;
+class A { static boolean b; static final int q = 1; static C c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> new C() { }; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# local-type-behind-a-variable
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null; C c = null; class C { } var q = switch (1) { case 1 -> c; case 2 -> j; default -> new C(); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# local-type-as-an-argument-behind-a-variable
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null; B<C> c = null; class C { } var q = switch (1) { case 1 -> c; case 2 -> j; default -> new B<C>(); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class B<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# this-and-its-class
+package p;
+class A { static boolean b; static final int q = 1; static A a; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> this; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# cast-to-a-class
+package p;
+class A { static boolean b; static final int q = 1; static C c; static java.lang.Object o; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> (C) o; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# cast-of-a-number
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> (Integer) 1; case 2 -> j; default -> 2; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-literals
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> C.class; case 2 -> j; default -> C.class; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-literals-of-two-classes
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> C.class; case 2 -> j; default -> D.class; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# elements-of-an-array
+package p;
+class A { static boolean b; static final int q = 1; static int[] a; static int[][] aa; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> 1; case 2 -> j; case 3 -> a[0]; case 4 -> a.length; default -> aa[0][0]; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# array-and-its-element
+package p;
+class A { static boolean b; static final int q = 1; static int[][] aa; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> aa[0]; case 2 -> j; default -> aa; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# field-behind-a-variable
+package p;
+class A { static boolean b; static final int q = 1; static C c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> 1; case 2 -> j; case 3 -> c.i; default -> c.d.i; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { int i; D d; } class D { int i; }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# variable-with-var
+package p;
+class A { static boolean b; static final int q = 1; static int i; int z = switch (1) { default -> { if (false) { var j = j = null; var v = i; var q = switch (1) { case 1 -> i; case 2 -> j; default -> v; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# assignment
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> l; case 2 -> j; case 3 -> l = i; case 4 -> l += i; default -> l++; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# assignment-behind-the-type-of-its-right-side
+package p;
+class A { static boolean b; static final int q = 1; static long l; static int i; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> i; case 2 -> j; default -> l = i; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# null-and-a-value
+package p;
+class A { static boolean b; static final int q = 1; static C c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> null; case 2 -> c; default -> j; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# value-behind-the-one-without-a-type
+package p;
+class A { static boolean b; static final int q = 1; static C c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> j; default -> c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# yield-in-a-try
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> { try { yield j; } finally { } } default -> { try { yield 1; } catch (RuntimeException e) { yield 2; } } }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# yield-in-a-loop
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> { while (b) { yield j; } throw null; } case 2 -> { for (;;) { yield j; } } default -> { do { yield 1; } while (b); } }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# yield-in-a-loop-behind-a-type
+package p;
+class A { static boolean b; static final int q = 1;  int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> { while (b) { yield 1; } throw null; } default -> { do { yield j; } while (b); } }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-of-an-element-with-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static Class c; @interface B { Class<?> v(); } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> C.class; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-that-the-package-may-have
+package p;
+class A { static boolean b; static final int q = 1; static Class c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> C.class; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Class.java
+package p; class Class { }
+//# second-of-two-methods-with-one-name
+package p;
+class A { static boolean b; static final int q = 1; static D g(int i) { return null; } static C s; static C g() { return null; } int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> s; case 2 -> j; default -> g(1); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { } class D { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# method-that-a-parent-may-have
+package p;
+class A extends Out { static boolean b; static final int q = 1; static int g(java.lang.Object o) { return 1; } java.lang.Object z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> 1; case 2 -> j; default -> g("a"); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out {  }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Out.java
+package p; class Out { static java.lang.String g(java.lang.String s) { return null; } }
+//# values-of-an-enum
+package p;
+enum A { K;  static boolean b; static final int q = 1; static C c; static C values(int i) { return null; } static int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> values(); }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//# anonymous-class-with-type-arguments
+package p;
+class A { static boolean b; static final int q = 1; static C<Integer> c; int z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> new C<Integer>() { }; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C<T> { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//# class-of-one-name-in-two-parents
+package p;
+class A extends Out { static boolean b; static final int q = 1; static C c; static B bb; static class B extends Out2 { C c; } java.lang.Object z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> c; case 2 -> j; default -> bb.c; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class C { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@ Out.java
+package p; class Out {  }
+//@ Out2.java
+package p; class Out2 { }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }
+//@ Out.java
+package p; class Out { static class C { } }
+//@ Out2.java
+package p; class Out2 { static class C { } }
+//# this-of-a-class-with-type-variables
+package p;
+class A<T> { static boolean b; static final int q = 1; static A<Integer> a; java.lang.Object z = switch (1) { default -> { if (false) { var j = j = null;  var q = switch (1) { case 1 -> a; case 2 -> j; default -> this; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } }; }
+class Q<Z> { } @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+//@@
+//@ M.java
+package p; class M { static boolean b; static java.lang.Object f(java.lang.Object z) { return z; } }
+//@@
+//@ M.java
+package p; class M { static boolean b; static <Z> Z f(Z z) { return z; } }

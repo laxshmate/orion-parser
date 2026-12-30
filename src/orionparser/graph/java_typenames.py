@@ -1,7 +1,7 @@
 """What a type as written can be: the one place that answers "is ``String`` the one of the JDK?" (spec §6.2).
 
 ``TypeNames.of(name, scope)`` gives every type that the name can mean in a program that javac accepts, whatever is in the
-other files: a ``_Type`` of the file, ``("jdk", "java.lang.String")`` for one of the types in ``LANG`` and ``_ANNOTATION``,
+other files: a ``_Type`` of the file, ``("jdk", "java.lang.String")`` for one of the types in ``LANG``,
 ``("elsewhere", "Foo")`` for any other type of that simple name.  It follows ``Resolve.findType``: what the scopes of the file
 have (``find``), then the single-type imports, the types at the top of the file, the other files of the package, the imports on
 demand (with ``java.lang``; two of them with the same name are an error), and for the first part of a dotted name a package.
@@ -15,9 +15,6 @@ LANG = frozenset((
     "Object", "String", "Class", "Enum", "Record", "Number", "Integer", "Long", "Short", "Byte", "Character", "Boolean", "Float",
     "Double", "CharSequence", "Comparable", "Void", "Deprecated", "Override", "FunctionalInterface", "SafeVarargs",
     "SuppressWarnings"))
-_ANNOTATION = frozenset((
-    "Annotation", "Documented", "ElementType", "Inherited", "Native", "Repeatable", "Retention", "RetentionPolicy", "Target"))
-_JDK = {"java.lang.": LANG, "java.lang.annotation.": _ANNOTATION}
 _STATEMENTS = frozenset((
     "Block", "IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "EnhancedForStatement", "LabeledStatement",
     "SwitchStatement", "SwitchBlock", "SwitchGroup", "SwitchRule", "SynchronizedStatement", "TryStatement", "CatchClause"))
@@ -41,10 +38,6 @@ def no_package(options):
     return {item for item in options if item.__class__ is not tuple or item[0] != "package"}
 
 
-def dimensions(written):
-    return 0 if written.__class__ is str else written.get("dimensions", 0)
-
-
 class TypeNames:
     """``find(name, scope)`` and ``member(cls, name)``: (state, declaration, …) as the builder looks up a type; ``results``:
     the values of the ``yield`` or ``return`` statements of a body."""
@@ -65,7 +58,6 @@ class TypeNames:
                 (self.static if item["static"] else self.single).setdefault(item["name"].rsplit(".", 1)[-1], []).append(item["name"])
         self.tops = {}                          # the types at the top of the file
         self.members = {}                       # simple name -> the member types that a type in another file can inherit
-        self.nested = set()                     # the names of the member types
         self.own = set()                        # the static types that a type of the file declares
         self.places = {}                        # id of a type declaration that is not local -> its _Type
         self.outer = {}                         # simple name -> what it means outside of the types of the file
@@ -78,8 +70,6 @@ class TypeNames:
             self.places[id(cls.ast)] = cls
             if cls.static:
                 self.own.add(cls)
-            if cls is not top:
-                self.nested.add(cls.name)
             if cls is not top and not cls.private:
                 self.members.setdefault(cls.name, set()).add(cls)
 
@@ -101,9 +91,9 @@ class TypeNames:
         for part in names[1:]:
             options = {item for option in options for item in self.behind(option, part)}
         options = no_package(options)
-        if self.package + "." in _JDK:          # a file of the JDK
-            options |= {("jdk", f"{self.package}.{item.name}") for item in options if item.__class__ is not tuple
-                        and self.tops.get(item.name) is item and item.name in _JDK[self.package + "."]}
+        if self.package == "java.lang":         # a file of the JDK
+            options |= {jdk(item.name) for item in options if item.__class__ is not tuple
+                        and self.tops.get(item.name) is item and item.name in LANG}
         return options
 
     def inherited(self, name):
@@ -122,9 +112,9 @@ class TypeNames:
         full = f"{where}.{name}"
         if where == self.package and name in self.tops:
             return self.tops[name],
-        if name in _JDK.get(where + ".", ()):
-            return ("jdk", full),
-        return (("package", full),) if full + "." in _JDK or full == "java" else (("elsewhere", name), ("package", full))
+        if where == "java.lang" and name in LANG:
+            return jdk(name),
+        return (("package", full),) if full == "java.lang" else (("elsewhere", name), ("package", full))
 
     def outside(self, name):
         """What a simple name that no scope of the file has can be."""
@@ -152,11 +142,11 @@ class TypeNames:
         if name in LANG:                        # another one from an import on demand is an error
             out.add(jdk(name))
             return out
-        for written, static in self.demand:
-            if written == "java.lang.annotation" and name in _ANNOTATION:
-                out.add(("jdk", f"{written}.{name}"))
-            else:
-                out |= {item for item in self.of_static(written, name) if item.__class__ is not tuple}
+        for written, _ in self.demand:
+            options = {item for item in self.of_static(written, name) if item.__class__ is not tuple}
+            out |= options
+            if any(item in self.own and not item.private and item.outer.name == written.rsplit(".", 1)[-1] for item in options):
+                out.discard(("package", name))  # a type is found before a package
         return out
 
     def of_static(self, written, name):
@@ -173,7 +163,7 @@ class TypeNames:
             for cls in list(self.places.values()):
                 for member in cls.members:
                     if member["type"] not in _CLASSES:
-                        self.look(member, cls)
+                        self.look(member)
         return self.known
 
     def is_object(self, written, scope):
@@ -186,53 +176,38 @@ class TypeNames:
         self.known.add(name)
         return new
 
-    def look(self, member, cls):
+    def look(self, member):
         """The declarations of variables and the methods that give a literal to a type.  Not what is in a lambda or an argument.
-        A type that takes a literal is no member of another one: nothing between the place and the file has the name, whatever
-        the types there inherit from elsewhere."""
-        pending, declared, found = [member], {p["name"] for p in member.get("typeParameters", ())}, []
+        A type that takes a literal is one at the top of a package of the JDK, never a member, a local type or a type variable:
+        so no scope between the place and the file has the name, and it means the same everywhere outside of the scopes."""
+        pending, found = [member], []
         while pending:
             node = pending.pop()
             kind = node["type"]
             if kind in ("FieldDeclaration", "LocalVariableDeclaration"):
-                written = node["fieldType" if kind == "FieldDeclaration" else "variableType"]
                 for variable in node["variables"]:
                     value = variable["initializer"]
                     if value is not None:
-                        if not dimensions(written) and not variable["dimensions"] and self.literals(value):
-                            found.append(written)
+                        if self.literals(value):
+                            found.append(node["fieldType" if kind == "FieldDeclaration" else "variableType"])
                         pending.append(value)
             elif kind == "MethodDeclaration":
-                declared.update(p["name"] for p in node["typeParameters"])
-                body = node["body"]
-                if body is not None:
-                    if not dimensions(node["returnType"]) and not node.get("dimensions") and any(
-                            self.literals(value) for value in self.results(body, "ReturnStatement", self.children)):
+                if node["body"] is not None:
+                    if any(self.literals(value) for value in self.results(node["body"], "ReturnStatement", self.children)):
                         found.append(node["returnType"])
-                    pending.append(body)
+                    pending.append(node["body"])
             elif kind == "AnnotationElement":
                 written, value = node["elementType"], node.get("default")
                 if written.__class__ is dict and any(part["arguments"] for part in written.get("segments", ())) \
                         or value is not None and self.literals(value, True):
                     found.append(written)       # (only ``Class`` has type arguments there)
-            elif kind in _CLASSES:
-                declared.add(node["name"])
-                declared.update(p["name"] for p in node.get("typeParameters", ()))
-                pending += node["members"]
-                if node.get("extends") or node.get("implements"):
-                    declared |= self.nested         # one of them can be inherited
-            elif kind == "NewClass":
-                if "members" in node:
-                    pending += node["members"]
-                    declared |= self.nested
+            elif kind in _CLASSES or kind == "NewClass":
+                pending += node.get("members", ())
             elif kind in _STATEMENTS or kind in ("Initializer", "ConstructorDeclaration", "CompactConstructorDeclaration",
                                                  "SwitchExpression", "ParenthesizedExpression", "ConditionalExpression",
                                                  "ExpressionStatement", "YieldStatement", "ReturnStatement"):
                 pending += self.children(node)
-        for written in found:
-            name = dotted(written).split(".", 1)[0]
-            if name not in declared and name not in self.known and self.find(name, cls.scope)[1] is None:
-                self.known.add(name)
+        self.known.update(dotted(written).split(".", 1)[0] for written in found)
 
     def literals(self, value, constant=False):
         """Can the value be a literal (a class literal in an annotation), so that the type takes it?"""
