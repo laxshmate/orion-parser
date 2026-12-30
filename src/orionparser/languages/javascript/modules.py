@@ -26,7 +26,7 @@ class ModuleRules:
     def p_module_name(self, p):
         """module_name : property_name
                        | string_literal"""
-        if p[1]["type"] == "Literal":
+        if p[1]["type"] == "Literal" and self.check_export_names:
             try:
                 p[1]["value"].encode("utf-16", "surrogatepass").decode("utf-16")
             except UnicodeDecodeError:

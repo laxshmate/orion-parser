@@ -72,7 +72,10 @@ class Shaper(JavaScriptShaper):
     def apply_table(self, node):
         # `declare global` without a block: the reference writes `body: null` (a string-named module has no `body` at all)
         bodyless_global = node["type"] == "TSModuleDeclaration" and node.get("kind") == "global" and node.get("body") is None
+        decorators = node.get("decorators")
         node = super().apply_table(node)
+        if decorators and not node.get("decorators"):
+            note_dropped(self, decorators)      # the reference shows them at classes, their members and parameters only
         if bodyless_global:
             node["body"] = None
         return node
@@ -89,7 +92,7 @@ class Shaper(JavaScriptShaper):
                 if node.pop("afterMissing", None):
                     self.empty_tokens.append((span[1], "Punctuator"))
             else:
-                self.identifier_starts[span[0]] = kind
+                self.identifier_starts[node.get("$start", span[0])] = kind
         elif kind == "ArrowFunctionExpression":
             if "missingArrow" in node:
                 self.empty_tokens.append((node.pop("missingArrow"), "Punctuator"))
@@ -100,7 +103,7 @@ class Shaper(JavaScriptShaper):
         elif kind == "MemberExpression" and not node.get("computed"):
             # typescript-estree: names of a property access inside JSX are JSXIdentifier tokens
             for part in (node["object"], node["property"]):
-                if part.get("type") == "Identifier" and "range" in part:
+                if part.get("type") == "Identifier" and "range" in part and (part is node["property"] or part["range"][0] == span[0]):
                     self.member_name_starts.add(part["range"][0])
         elif kind in ("JSXElement", "JSXFragment"):
             self.jsx_spans.append(tuple(span))
@@ -222,18 +225,23 @@ def annotated(self, node):
             if argument is not None and argument.get("type") == "AssignmentPattern":
                 elements[index] = {"type": "AssignmentPattern", "left": argument["left"], "right": argument["right"],
                                    "range": list(element.get("range") or argument["range"])}
-    if kind == "ArrayPattern" and not node.get("$binding"):
-        for element in node.get("elements") or ():
+    if kind in {"ArrayPattern", "ObjectPattern"} and not node.get("$binding"):
+        for element in node.get("elements" if kind == "ArrayPattern" else "properties") or ():
             if element is not None and element.get("type") == "RestElement":
                 element["$assignmentTarget"] = True
     if kind == "RestElement":
         argument = node.get("argument")
+        initialized = node.pop("$initialized", None)
+        if initialized is not None:
+            node["value"] = {"type": "AssignmentPattern", "left": dict(argument["left"]), "right": argument["right"], "range": list(argument["range"])}
         if "propertyName" in node:
             # `{ ...a: b }`: the reference takes the property name as the rest's argument
             argument = node["argument"] = node.pop("propertyName")
             node.pop("computed", None)
         elif argument is not None and argument.get("type") == "AssignmentPattern" and not node.get("$assignmentTarget"):
             # `...x = 1` (a parameter): the initializer is dropped
+            if initialized is None:
+                note_dropped(self, [argument["right"]])
             argument = node["argument"] = argument["left"]
         if argument is not None and "typeAnnotation" in argument:
             node["typeAnnotation"] = argument.pop("typeAnnotation")
@@ -270,6 +278,7 @@ def class_member(self, node):
     node.pop("method", None)
     value = node.get("value")
     if node["type"] in ("TSAbstractPropertyDefinition", "TSAbstractAccessorProperty"):
+        note_dropped(self, [value])
         node["value"] = None           # the reference drops the initializer of an abstract property
     if kind == "MethodDefinition" and node.get("kind") == "constructor" and node.get("static"):
         node["kind"] = "method"       # `static constructor() {}` is an ordinary method
@@ -319,49 +328,56 @@ def template_element(self, node):
     node["value"]["raw"] = self.source[start + 1:end - (1 if node["tail"] else 2)]
 
 
+_LINKS = {"MemberExpression": "object", "CallExpression": "callee", "TSNonNullExpression": "expression", "TaggedTemplateExpression": "tag"}
+
+
+def chained(top):
+    """The accesses, calls and assertions behind each other from a node on, with a ChainExpression around each part that has an optional one.
+
+    A tagged template divides them: the reference puts the chain around the tag only, and what follows starts a new part.
+    """
+    start = top["range"][0]
+    node, first, holder, optional, result = top, top, None, False, top
+
+    def close():
+        nonlocal result
+        if optional:
+            chain = {"type": "ChainExpression", "expression": first, "range": list(first["range"])}
+            if holder is None:
+                result = chain
+            else:
+                holder["tag"] = chain
+
+    while node["type"] in _LINKS:
+        key = _LINKS[node["type"]]
+        child = node[key]
+        inner = child["expression"] if child["type"] == "ChainExpression" else child
+        inside = inner["range"][0] == start    # otherwise it stands in parentheses
+        if inside:
+            child = node[key] = inner          # the grammar has closed the chain before "!"
+        if key == "tag":
+            close()
+            first, holder, optional = child, node, False
+        else:
+            optional = optional or bool(node.get("optional"))
+        if not inside:
+            break
+        node = child
+    close()
+    return result
+
+
 @handler("TSNonNullExpression")
 def non_null(self, node):
-    """`a?.b!` is a chain ending in a non-null assertion; `(a?.b)!` asserts the chain."""
-    inner = node["expression"]
-    if inner.get("type") == "ChainExpression" and ")" not in self.source[
-            (inner.get("range") or inner["expression"]["range"])[1]:node["range"][1]]:
-        node["expression"] = inner["expression"]
-        return {"type": "ChainExpression", "expression": node, "range": list(node["range"])}
+    inner = node
+    while inner["type"] == "TSNonNullExpression":
+        inner = inner["expression"]
+    return chained(node) if inner["type"] == "ChainExpression" and "range" in node else None
 
 
 @handler("ChainExpression")
 def chain_expression(self, node):
-    """`a?.b`t``: the reference puts the chain around the tag only (and none for `a?.`t``, which has no optional access)."""
-    tagged = node["expression"]
-    # `a?.b!?.(c)`: one chain; the grammar's inner chain around `a?.b` (from the `!`) is not a separate chain
-    probe, optional = tagged, False
-    while probe is not None and probe.get("type") in ("MemberExpression", "CallExpression", "TSNonNullExpression"):
-        optional = optional or bool(probe.get("optional"))
-        key = "object" if probe["type"] == "MemberExpression" else "callee" if probe["type"] == "CallExpression" else "expression"
-        child = probe.get(key)
-        if (child is not None and child.get("type") == "TSNonNullExpression" and child["expression"].get("type") == "ChainExpression"
-                and "range" in child):
-            inner = child["expression"]
-            end = (inner.get("range") or inner["expression"]["range"])[1]
-            if ")" not in self.source[end:child["range"][1]]:
-                child["expression"] = inner["expression"]
-        probe = probe.get(key)
-    if not optional and tagged.get("type") != "TaggedTemplateExpression":
-        # no optional access is left in the chain (`a?.`t`.b`): the reference has no chain
-        return tagged
-    if tagged.get("type") != "TaggedTemplateExpression":
-        return None
-    tag = tagged["tag"]
-    probe = tag
-    optional = False
-    while probe is not None and probe.get("type") in ("MemberExpression", "CallExpression", "TSNonNullExpression"):
-        if probe.get("optional"):
-            optional = True
-            break
-        probe = probe.get("object") or probe.get("callee") or probe.get("expression")
-    if optional:
-        tagged["tag"] = {"type": "ChainExpression", "expression": tag, "range": list(tag["range"])}
-    return tagged
+    return chained(node["expression"]) if "range" in node["expression"] else None
 
 
 @handler("TSInstantiationExpression")
@@ -382,7 +398,10 @@ def throw_statement(self, node):
 
 @handler("TSParenthesizedType")
 def parenthesized_type(self, node):
-    return self.fix(node["typeAnnotation"])
+    inner = node["typeAnnotation"]
+    while inner["type"] == "TSParenthesizedType":
+        inner = inner["typeAnnotation"]
+    return self.fix(inner)
 
 
 @handler("TSFunctionType", "TSConstructorType")
@@ -424,6 +443,8 @@ def widen_over_modifiers(self, node):
 @handler("TSExportAssignment", "StaticBlock")
 def modifier_start(self, node):
     widen_over_modifiers(self, node)
+    if node["type"] == "StaticBlock":
+        self.directives(node["body"])
 
 
 @handler("ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration")
@@ -496,9 +517,15 @@ def export_node(self, node):
 
 @handler("TSImportType")
 def import_type(self, node):
-    node["source"] = node.pop("argument")
-    if node["source"].get("type") != "Literal":
-        del node["source"]            # import(T): the reference keeps no source
+    argument = node.pop("argument")
+    if argument["type"] == "TSTemplateLiteralType" and not argument["types"]:
+        argument = template_literal_type(self, argument)
+    if argument["type"] == "TSLiteralType":
+        argument = argument["literal"]
+    if argument["type"].startswith(("TS", "JSDoc")):
+        note_dropped(self, [argument])       # import(T): the reference keeps no source
+    else:
+        node["source"] = argument
     keyword = node.pop("attributeKeyword", None)
     if keyword is not None:
         # import("m", { with: { key: "value" } }) : the options are an object expression
@@ -522,20 +549,8 @@ def import_type(self, node):
 @handler("TSTypeParameter")
 def type_parameter(self, node):
     """`const`, `in` and `out` are part of the parameter's range."""
-    position = node["name"]["range"][0] if "range" in node["name"] else None
-    if position is not None:
-        start = position
-        for _ in range(6):
-            before = start
-            while before > 0 and self.source[before - 1].isspace():
-                before -= 1
-            for word in ("const", "in", "out") + _MODIFIER_WORDS:
-                if self.source.endswith(word, 0, before) and not (before - len(word) > 0 and (
-                        self.source[before - len(word) - 1].isalnum() or self.source[before - len(word) - 1] in "_$")):
-                    start = before - len(word)
-                    break
-            else:
-                break
+    start = node.pop("$start", None)
+    if start is not None:
         node["range"][0] = min(node["range"][0], start)
 
 
@@ -581,20 +596,6 @@ def module_declaration(self, node):
 
 def heritage(self, items, kind):
     for item in items:
-        span = item.get("range")
-        if span is not None:
-            # `extends (typeof A)`: the clause entry spans the parentheses, its expression does not
-            start, end = span
-            while True:
-                before = start
-                while before > 0 and self.source[before - 1].isspace():
-                    before -= 1
-                after = self.skip_trivia(end)
-                if before > 0 and self.source[before - 1] == "(" and self.source[after:after + 1] == ")":
-                    start, end = before - 1, after + 1
-                else:
-                    break
-            item["range"] = [start, end]
         if item["type"] == "TSTypeReference":
             item["type"] = kind
             item["expression"] = item.pop("$expression", None) or member_chain(item.pop("typeName"))
@@ -620,9 +621,9 @@ def heritage_clauses(self, node, interface):
     if interface:
         node["extends"] = [t for clause in clauses if clause["kind"] == "extends" for t in clause["types"]]
         return
-    extends = next((c for c in clauses if c["kind"] == "extends" and c["types"]), None)
+    extends = next((c for c in clauses if c["kind"] == "extends"), None)
     implements = next((c for c in clauses if c["kind"] == "implements"), None)
-    if extends is not None:
+    if extends is not None and extends["types"]:
         first = extends["types"][0]
         if first["type"] == "TSTypeReference":
             node["superClass"] = first.pop("$expression", None) or member_chain(first["typeName"])
@@ -694,19 +695,7 @@ def parameter_property(self, param):
     if param["type"] == "RestElement":
         return wrapper        # a rest parameter is the whole parameter node, modifiers and decorators included
     # the parameter itself starts after its decorators and modifiers
-    position = param["range"][0]
-    if wrapper["decorators"]:
-        position = self.skip_trivia(max(position, wrapper["decorators"][-1]["range"][1]))
-    changed = True
-    while changed:
-        changed = False
-        for word in (*_MODIFIER_WORDS, "in", "out"):
-            after = self.source[position + len(word):position + len(word) + 1]
-            if self.source.startswith(word, position) and not (after.isalnum() or after in "_$"):
-                following = self.skip_trivia(position + len(word))
-                if self.source[following:following + 1] not in (":", ",", ")", "=", "?", ";", ""):
-                    position = following
-                    changed = True
+    position = param.pop("$start")
     param["range"][0] = position
     return wrapper
 
@@ -888,6 +877,8 @@ def for_in_of(self, node):
 def object_property(self, node):
     if node.get("shorthand"):
         node["value"] = as_pattern(node.get("value"))      # `{ a = 1 }` outside a pattern (a recovered error)
+        if node["value"]["type"] == "AssignmentPattern" and "range" in node:
+            node["value"]["range"] = list(node["range"])   # with its modifiers
     node["optional"] = bool(node.get("optional") and node.get("method"))   # `{ m?() {} }` only
     value = node.get("value")
     if value is not None and value.get("type") == "TSDeclareFunction":

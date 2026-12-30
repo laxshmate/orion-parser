@@ -2,7 +2,7 @@
 
 A file with ``await`` is read twice.  A diagnostic that stands behind the end of a statement does not count when the
 next one is read again, so the first statement can end before its closing brace or its declaration.  The reader knows what
-is missing and where, and which tokens a list has skipped.  This makes the same statement complete for the grammar.
+is missing and where.  This makes the same statement complete for the grammar.
 """
 import re
 
@@ -21,11 +21,10 @@ _PARTS = {"{}": ("{", "}"), "()": ("(", ")"), "[]": ("[", "]"), "<>": ("<", ">")
 
 class MissingPartRules:
     absent = None    # (offset, what, line break, end of the token behind it), see reader.py; None for a source that is complete
-    ignored = ()     # (start, end)
 
     def completed(self, scan):
-        """The raw tokens with those that are missing, and without those that were skipped."""
-        waiting, ignored = list(self.absent), {start for start, _ in self.ignored}
+        """The raw tokens with those that are missing."""
+        waiting = list(self.absent)
         line = self.lexer.lineno
         while True:
             try:
@@ -45,8 +44,7 @@ class MissingPartRules:
             if token is None:
                 return
             line = getattr(token, "end_line", token.lineno)
-            if token.lexpos not in ignored:
-                yield token
+            yield token
 
     def missing_token(self, part, offset, line, behind):
         token = LexToken()

@@ -108,9 +108,9 @@ class DeclarationRules:
                             for clause in clauses):
             for clause in clauses:
                 if not interface and clause.kind == "extends":
-                    fields["superClass"], fields["superTypeArguments"] = clause.elements[0]
+                    fields["superClass"], fields["superTypeArguments"], _ = clause.elements[0]
                 else:
-                    fields[clause.kind] = [self.heritage_reference(expr, args) for expr, args in clause.elements]
+                    fields[clause.kind] = [self.heritage_reference(*element) for element in clause.elements]
             return fields
 
         seen = set()
@@ -118,7 +118,7 @@ class DeclarationRules:
         fields["heritageClauses"] = []
         for clause in clauses:
             node = {"type": "TSHeritageClause", "kind": clause.kind, "trailingComma": clause.comma_offset is not None,
-                    "types": [self.heritage_reference(expr, args) for expr, args in clause.elements]}
+                    "types": [self.heritage_reference(*element) for element in clause.elements]}
             fields["heritageClauses"].append(node)
             if not stopped:
                 issue = None
@@ -145,7 +145,7 @@ class DeclarationRules:
                     code, message = issue
                     node["diagnostics"] = [{"code": code, "offset": start, "length": end - start, "message": message}]
             if stopped or (clause.comma_offset is not None and not interface and clause.kind == "extends"):
-                for _, args in clause.elements:
+                for _, args, _ in clause.elements:
                     self.pending_generic_lists.pop(id(args), None)
             seen.add(clause.kind)
         return fields
@@ -279,9 +279,12 @@ class DeclarationRules:
             self.apply_class_prefix(p[0], prefix)
 
     def p_async_class_prefix(self, p):
-        """async_class_prefix : ASYNC_METHOD CLASS_MODIFIER
+        """async_class_prefix : ASYNC_METHOD ASYNC_METHOD
+                              | async_class_prefix ASYNC_METHOD
+                              | ASYNC_METHOD CLASS_MODIFIER
                               | ASYNC_METHOD CLASS_STATIC
                               | CLASS_STATIC ASYNC_METHOD CLASS_MODIFIER
+                              | CLASS_STATIC ASYNC_METHOD ASYNC_METHOD
                               | async_class_prefix CLASS_MODIFIER
                               | async_class_prefix CLASS_STATIC
                               | async_class_prefix element_decorator"""
@@ -995,6 +998,8 @@ class DeclarationRules:
         arguments = p[2] if len(p) == 3 else None
         if arguments is None and expr["type"] == "TSInstantiationExpression" and id(expr) not in self.grouped_patterns:
             expr, arguments = expr["expression"], expr["typeArguments"]
+            if self.track_spans and expr["type"] == "ChainExpression":
+                expr.setdefault("range", list(expr["expression"]["range"]))
         leading = expr
         fields = {"MemberExpression": "object", "CallExpression": "callee", "TaggedTemplateExpression": "tag",
                   "TSInstantiationExpression": "expression", "ChainExpression": "expression", "TSNonNullExpression": "expression"}
@@ -1002,9 +1007,9 @@ class DeclarationRules:
             leading = leading[fields[leading["type"]]]
         if leading["type"] == "PrivateIdentifier" and id(leading) not in self.grouped_patterns:
             raise self.error(self.private_offsets[id(leading)], "private identifier at start of heritage clause")
-        p[0] = expr, arguments
+        p[0] = expr, arguments, self.span_of(p, 1, len(p) - 1) if self.track_spans else None
 
-    def heritage_reference(self, expr, arguments):
+    def heritage_reference(self, expr, arguments, span):
         # Keep the existing type-reference representation for ordinary entity names.
         parts, base = [], expr
         while base["type"] == "MemberExpression" and not base["computed"] and id(base) not in self.grouped_patterns:
@@ -1018,8 +1023,8 @@ class DeclarationRules:
                 node["$expression"] = expr
         else:
             node = {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments}
-        if self.track_spans and "range" in expr and "range" in (arguments or expr):
-            node["range"] = [expr["range"][0], (arguments or expr)["range"][1]]
+        if span is not None:
+            node["range"] = span
         return node
 
     def p_alias(self, p):
@@ -1075,6 +1080,8 @@ class DeclarationRules:
         p[0] = {"type": "RestElement", "argument": prop["value"]}
         if not prop["shorthand"]:
             p[0].update(propertyName=prop["key"], computed=prop["computed"])
+        elif self.track_spans and prop["value"]["type"] == "AssignmentPattern":
+            p[0]["$initialized"] = True
 
     def p_binding_props(self, p):
         """binding_props : binding_property
@@ -1088,6 +1095,7 @@ class DeclarationRules:
                           | BIND_OBJECT binding_props RBRACE
                           | BIND_OBJECT binding_props COMMA RBRACE"""
         super().p_binding_object(p)
+        p[0]["$binding"] = True
         p.slice[0].name_end = p.slice[-1].lexpos + 1
         if len(p) == 5:
             p[0]["trailingComma"] = True
@@ -1141,7 +1149,14 @@ class DeclarationRules:
             raise self.error(p.lexpos(1), "duplicate static parameter modifier")
         self.apply_parameter_modifier(p[0], p[1])
 
+    @staticmethod
+    def keep_parameter_start(parameter):
+        """The range grows over modifiers and decorators, but the parameter inside of a parameter property starts behind them."""
+        if "range" in parameter:
+            parameter.setdefault("$start", parameter["range"][0])
+
     def apply_parameter_modifier(self, parameter, modifier):
+        self.keep_parameter_start(parameter)
         for decorator in parameter.get("decorators", ()):
             decorator["modifierIndex"] = decorator.get("modifierIndex", 0) + 1
         parameter["parameterProperty"] = True   # any modifier makes a TSParameterProperty in the reference

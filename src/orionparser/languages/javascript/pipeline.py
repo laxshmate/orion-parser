@@ -46,6 +46,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
     # symbols that, written before a pass-through declaration, belong to it (modifiers and decorators of TypeScript)
     widen_left = frozenset()
     check_duplicate_proto = True
+    check_export_names = True    # that they are well-formed Unicode
     allow_html_comments = True
     allow_legacy_numeric_literals_and_escapes = True
     additional_openers = frozenset()
@@ -1077,7 +1078,6 @@ def statement_tokens(grammar, parser, collected):
     goal.value, goal.lexpos, goal.lineno = "", 0, 1
     yield goal
     dialect_token = getattr(grammar, "dialect_token", None)
-    await_context_boundaries = getattr(grammar, "await_context_boundaries", None)
     skip_doc_margin = getattr(grammar, "in_jsdoc_parameter_type", None)
     stream = grammar.raw_tokens()
     upcoming = deque()
@@ -1136,14 +1136,6 @@ def statement_tokens(grammar, parser, collected):
         if (dialect_token and token.type == "RESERVED" and token.value == "await"
                 and yield_scope in {"ordinary", "generator", "generator parameters"}):
             token.type = "IDENTIFIER"
-        if (await_context_boundaries and previous and token.type in {"IDENTIFIER", "RESERVED"} and token.value == "await"
-                and not token.escaped and (boundaries := await_context_boundaries(parser, token, previous, yield_scope))):
-            for kind in boundaries:
-                boundary = inserted_token(previous, kind, "")
-                yield boundary
-                previous = boundary
-            token.type = "AWAIT"
-            token.await_expression = True
         if needs_scope:
             token.enclosing_scope = yield_scope
         if (contextual_word and token.value == "await" and yield_scope in {"module", "async", "async generator",
@@ -1176,7 +1168,7 @@ def statement_tokens(grammar, parser, collected):
             buffered = peek()
             if (not buffered or buffered.value == "<" or buffered.type in {
                 "LPAREN", "ASSIGN", "SEMICOLON", "RBRACE", "QUESTION", "COLON", "COMMA",
-            }):
+            } or modifier == "CLASS_ACCESSOR" and buffered.type == "MULTIPLY"):
                 modifier = None
             if modifier and accepts_lookahead(parser, modifier):
                 token.type = modifier
@@ -1254,7 +1246,7 @@ def statement_tokens(grammar, parser, collected):
             token.type = modifier
         if dialect_token:
             dialect_token(parser, token, previous, peek, upcoming)
-        if async_method_candidate and accepts_lookahead(parser, "ASYNC_METHOD"):
+        if async_method_candidate and not hasattr(token, "is_name") and accepts_lookahead(parser, "ASYNC_METHOD"):
             token.type = "ASYNC_METHOD"
         token.type = contextual_kind(parser, token.type)
         if hasattr(token, "invalid_escape") and token.type in {"UNTAGGED_TEMPLATE_HEAD", "UNTAGGED_TEMPLATE_MIDDLE", "UNTAGGED_TEMPLATE_TAIL"}:

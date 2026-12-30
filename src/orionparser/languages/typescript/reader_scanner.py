@@ -75,8 +75,6 @@ class Scanner:
         self.stars = 0           # whether the asterisks that start the lines of a comment are skipped
         self.seen = {}
         self.errors = []         # (code, start, length, what is meant)
-        self.reported = []       # the same with those at the place of the one before a remembered reading, see Reader.once
-        self.fresh = False       # whether such a reading has just begun
         self.found = []          # the errors of the token that is being scanned
         self.reset_to(0)
 
@@ -86,12 +84,8 @@ class Scanner:
     # --- diagnostics --------------------------------------------------------------------------------------------
 
     def report(self, code, start, length, argument=None):
-        errors, reported = self.errors, self.reported
-        if not errors or errors[-1][1] != start:    # one diagnostic at a place
-            errors.append((code, start, length, argument))
-        if self.fresh or not reported or reported[-1][1] != start:
-            reported.append((code, start, length, argument))
-            self.fresh = False
+        """The compiler keeps only one diagnostic at a place.  That makes no difference for the first one."""
+        self.errors.append((code, start, length, argument))
 
     def report_found(self, found):
         for error in found:

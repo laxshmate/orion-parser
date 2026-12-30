@@ -36,7 +36,8 @@ GENERATOR, ASYNC, TYPE, NO_BRACE = 1, 2, 4, 8
  ATTRIBUTES) = range(24)
 
 _WORDS = frozenset(KEYWORDS) | {NAME, PRIVATE}
-_NOT_RESERVED = frozenset(CONTEXTUAL) | {NAME}
+_CONTEXTUAL = frozenset(CONTEXTUAL)
+_NOT_RESERVED = _CONTEXTUAL | {NAME}
 _RESERVED = frozenset(RESERVED)
 _LITERALS = frozenset({STRING, NUMBER, BIGINT})
 _PROPERTY_NAMES = _WORDS | _LITERALS
@@ -143,7 +144,8 @@ class ReadingFailed(Exception):
     """TypeScript itself stops with an internal error here."""
 
 
-NO_DECISIONS = dict.fromkeys(("arrow", "type arguments", "bound", "signature", "global", "parameter", "nested parameter", "await"), frozenset())
+NO_DECISIONS = dict.fromkeys(("arrow", "type arguments", "base arguments", "index", "map", "modifier", "name", "bound", "signature", "declaration", "asserts", "predicate", "as", "parameter",
+                              "nested parameter", "await"), frozenset())
 
 
 class Node:
@@ -182,14 +184,14 @@ class Reader(Scanner):
         self.context = 0
         self.lists = 0               # the lists around the current token
         self.absent = []             # what was missing: (offset, what, whether a line break follows, the end of the token there)
-        self.ignored = []            # the tokens that a list has skipped: (start, end)
         self.imports_meta = []       # where "import.meta" stands
         self.elements = []           # where elements of JSX stand
         self.decisions = []          # (which question, where the token stands): see decided
         self.at_signs = []           # where decorators start
-        self.records = self.errors, self.reported, self.absent, self.ignored, self.imports_meta, self.elements, self.decisions, self.at_signs
+        self.records = self.errors, self.absent, self.imports_meta, self.elements, self.decisions, self.at_signs
         self.attempts = 0            # how many attempts at an arrow function are going on
         self.known = {}              # see once
+        self.far = 0                 # how far a reading that was taken back has come: before that something can be known
         self.recoveries = 0          # how often a list has met a token that starts none of its elements
         self.no_arrows = {}          # where a parenthesis was found to start no arrow function
         self.known_no_arrows = ()    # the same from another reading
@@ -199,8 +201,12 @@ class Reader(Scanner):
     def decided(self):
         """Where the reader has taken a parenthesis or an angle bracket for something that only what stands behind it tells.
 
-        ``arrow``: the parameters of an arrow function; ``type arguments``: those of a call; ``bound``: the word "extends" before
-        the bound of an inferred type; ``signature``: the parameters of a type; ``global``: the word before the declarations of all files;
+        ``arrow``: the parameters of an arrow function; ``type arguments``: those of an expression; ``base arguments``: those behind
+        the expression of a base class or an interface; ``index``: the brackets of an index signature; ``map``: those
+        of a mapped type; ``modifier``: a word that is one; ``name``: a word with a meaning in some places that is only a name here;
+        ``bound``: the word "extends" before the bound of an inferred type; ``signature``: the parameters of a type;
+        ``declaration``: the word that tells what a declaration declares; ``asserts``: the word at the start of a type predicate;
+        ``predicate``: the name before its "is"; ``as``: the word between two names in braces;
         ``parameter``: a parameter with decorators that another reading takes over, ``nested parameter``: one that it takes over only
         inside of a function; ``await``: the decorators of a parameter in which "await" is an operator.
         """
@@ -235,38 +241,53 @@ class Reader(Scanner):
                 del record[length:]
         return answer
 
-    def once(self, read):
+    def once(self, read, argument=None):
         """What ``read`` gives here, which the attempts around it ask for again and again when they are nested.
 
         It depends on the place, on the context, and after an error on the lists around it.
         """
-        place = read.__name__, self.full, self.start, self.context
-        known = self.known.get(place) or self.known.get((*place, self.lists))
+        place = read.__name__, self.full, self.start, self.context, self.nested, argument
+        known = self.known.get(place)
+        if known is None:
+            known = self.known.get((*place, self.lists))
+            if known is not None:
+                self.recoveries += 1    # what is read around it depends on the lists as well
         if known is not None:
-            node, reported, state, found, nested = known
+            node, state, found, nested = known
             if nested:
                 self.nested = True
-            for error in reported:
-                self.report(*error)
             self.tok, self.full, self.start, self.end, self.value, self.bits = state
-            for record, added in zip(self.records[2:], found):
+            for record, added in zip(self.records, found):
                 record.extend(added)
             return node
         recoveries, lengths, nested = self.recoveries, [len(record) for record in self.records], self.nested
-        self.fresh = True
-        node = read()
-        self.fresh = False
+        node = read() if argument is None else read(argument)
         found = [record[length:] for record, length in zip(self.records, lengths)]
         self.known[place if self.recoveries == recoveries else (*place, self.lists)] = (
-            node, found[1], (self.tok, self.full, self.start, self.end, self.value, self.bits), found[2:],
-            self.nested and not nested)
+            node, (self.tok, self.full, self.start, self.end, self.value, self.bits), found, self.nested and not nested)
         return node
 
-    def within(self, added, removed, read, *arguments):
+    def within(self, added, removed, read):
         """Read with some contexts added and others removed."""
         kept = self.context
         self.context = kept & ~removed | added
-        result = read(*arguments)
+        result = read()
+        self.context = kept
+        return result
+
+    def within_with(self, added, removed, read, argument):
+        """The same with an argument.  ``read(*arguments)`` would take space on the stack of C, see deep_calls."""
+        kept = self.context
+        self.context = kept & ~removed | added
+        result = read(argument)
+        self.context = kept
+        return result
+
+    def list_within(self, added, removed, kind, element):
+        """separated_items with some contexts added and others removed."""
+        kept = self.context
+        self.context = kept & ~removed | added
+        result = self.separated_items(kind, element)
         self.context = kept
         return result
 
@@ -449,7 +470,6 @@ class Reader(Scanner):
                 return True
             lists >>= 1
             other += 1
-        self.ignored.append((self.start, self.end))
         self.next()
         return False
 
@@ -511,6 +531,8 @@ class Reader(Scanner):
         if possible:
             pos = self.start if self.bits & STAR else self.full
             value = self.value if self.tok in _WORDS else ""
+            if self.tok in _CONTEXTUAL:
+                self.decisions.append(("name", self.start))
             self.scan()
             return Node("Identifier", pos, self.full, AWAITS if value == "await" else 0, value)
         if self.tok == PRIVATE:
@@ -531,6 +553,13 @@ class Reader(Scanner):
 
     def word(self, code=None):
         return self.identifier(self.tok in _WORDS, code)
+
+    def keyword(self):
+        """A word that can be read as a name, but is not one."""
+        known = len(self.decisions)
+        word = self.word()
+        del self.decisions[known:]
+        return word
 
     def unescaped_word(self):
         if self.bits & (ESCAPED | BRACED_ESCAPE):
@@ -657,7 +686,7 @@ class Reader(Scanner):
     def type(self):
         if self.context & (YIELD | AWAIT):
             return self.within(0, YIELD | AWAIT, self.type)
-        return self.once(self.whole_type) if self.attempts and not self.stars else self.whole_type()
+        return self.once(self.whole_type) if (self.attempts or self.start < self.far) and not self.stars else self.whole_type()
 
     def whole_type(self):
         if self.starts_function_type():
@@ -813,6 +842,7 @@ class Reader(Scanner):
         if tok == "import":
             return self.import_type()
         if tok == "asserts" and self.ahead(self.next_is_word_on_line):
+            self.decisions.append(("asserts", self.start))
             self.next()
             if self.tok == "this":
                 self.next()
@@ -853,7 +883,7 @@ class Reader(Scanner):
     def tuple_element(self):
         if self.ahead(self.starts_tuple_name):
             self.optional("...")
-            self.word()
+            self.keyword()    # the grammar knows it as a label
             self.optional("?")
             self.expect(":")
         self.optional("...")
@@ -902,7 +932,10 @@ class Reader(Scanner):
             self.next()
             if sign:
                 self.expect("readonly")
+        self.decisions.append(("map", self.start))
         self.expect("[")
+        if self.tok in _RESERVED:
+            self.decisions.append(("name", self.start))
         self.word()
         self.expect("in")
         self.type()
@@ -922,8 +955,25 @@ class Reader(Scanner):
 
     def starts_function_type(self):
         tok = self.tok
-        return (tok == "<" or tok == "new" or tok == "(" and self.ahead(self.certainly_function_type)
+        return (tok == "<" or tok == "new" or tok == "(" and self.starts_parameters_of_type()
                 or tok == "abstract" and self.ahead(lambda: self.next_is("new")))
+
+    def starts_parameters_of_type(self):
+        """The answer of certainly_function_type, for which a pattern with expressions in it can have to be read."""
+        if self.stars:
+            return self.ahead(self.certainly_function_type)
+        errors = self.errors
+        place = "(", self.start, self.context, self.lists, bool(errors) and errors[-1][1] >= self.start and errors[-1][1]
+        known = self.known.get(place)
+        if known is None:
+            nested = self.nested
+            self.attempts += 1
+            answer = self.ahead(self.certainly_function_type)
+            self.attempts -= 1
+            known = self.known[place] = answer, self.nested and not nested
+        elif known[1]:
+            self.nested = True
+        return known[0]
 
     def certainly_function_type(self):
         self.next()
@@ -943,9 +993,11 @@ class Reader(Scanner):
             self.next()
             return True
         if self.tok in {"[", "{"}:
-            errors = len(self.errors)
+            errors = self.errors
+            known, place = len(errors), errors[-1][1] if errors else -1
             self.pattern()
-            return errors == len(self.errors)
+            self.far = max(self.far, self.start)
+            return all(error[1] == place for error in errors[known:])    # the compiler does not see a second one at a place
         return False
 
     def function_type(self):
@@ -969,7 +1021,10 @@ class Reader(Scanner):
 
     def type_or_predicate(self):
         pos = self.full
+        at = self.start
         predicate = self.is_name() and self.attempt(self.predicate_start)
+        if predicate:
+            self.decisions.append(("predicate", at))
         result = self.type()
         return self.finish("Predicate", pos) if predicate else result
 
@@ -1069,6 +1124,7 @@ class Reader(Scanner):
         return self.tok == "?" and self.next() in {":", ",", "]"}
 
     def index_signature(self, pos):
+        self.decisions.append(("index", self.start))
         self.bracketed(PARAMETERS, lambda: self.parameter(False), "[", "]")
         self.optional_type()
         self.member_end()
@@ -1095,7 +1151,10 @@ class Reader(Scanner):
         kept = self.context
         outer = bool(kept & AWAIT)
         self.context = kept & ~(YIELD | AWAIT) | (YIELD if function & GENERATOR else 0) | (AWAIT if function & ASYNC else 0)
-        flags = self.separated_items(*((NOTATION_PARAMETERS, self.notation_parameter) if notation else (PARAMETERS, lambda: self.parameter(outer, certain, function & ASYNC))))
+        if notation:
+            flags = self.separated_items(NOTATION_PARAMETERS, self.notation_parameter)
+        else:
+            flags = self.separated_items(PARAMETERS, lambda: self.parameter(outer, certain, function & ASYNC))
         self.context = kept
         return flags
 
@@ -1106,11 +1165,11 @@ class Reader(Scanner):
         holds an "await" outside of an await context and does not stand in a function.  Only the decorators can then have another meaning.
         An attempt at an arrow function that ends before the name of a parameter leaves the compiler in the state "inside of a function".
         """
-        pos, reported, at_signs = self.full, len(self.reported), len(self.at_signs)
+        pos, errors, at_signs = self.full, len(self.errors), len(self.at_signs)
         taken_over = outer_await and (pos in self.taken_over or pos in self.taken_over_nested and self.is_nested())
         if taken_over:
             outer_await = False
-        modifiers = self.within(AWAIT if outer_await else 0, 0 if outer_await else AWAIT, self.modifiers, True)
+        modifiers = self.within_with(AWAIT if outer_await else 0, 0 if outer_await else AWAIT, self.modifiers, True)
         if outer_await:
             self.decisions.extend(("await", start) for start in self.at_signs[at_signs:])
         if self.tok == "this":
@@ -1131,7 +1190,7 @@ class Reader(Scanner):
         initializer = self.initializer()
         self.nested = nested
         node = self.finish("Parameter", pos, (modifiers.flags if modifiers is not None else 0) | of_name(name) | of(initializer))
-        if not outer_await and len(self.at_signs) > at_signs and (taken_over or initializer is None and len(self.reported) == reported):
+        if not outer_await and len(self.at_signs) > at_signs and (taken_over or initializer is None and len(self.errors) == errors):
             self.decisions.append(("parameter" if in_async or not node.flags & AWAITS else "nested parameter", pos))
         return node
 
@@ -1184,12 +1243,12 @@ class Reader(Scanner):
         pos = self.full
         if self.tok == "[":
             self.next()
-            flags = self.within(0, NO_IN, self.separated_items, ARRAY_PATTERN, self.array_pattern_element)
+            flags = self.list_within(0, NO_IN, ARRAY_PATTERN, self.array_pattern_element)
             self.expect("]")
             return self.finish("Pattern", pos, flags)
         if self.tok == "{":
             self.next()
-            flags = self.within(0, NO_IN, self.separated_items, OBJECT_PATTERN, self.object_pattern_element)
+            flags = self.list_within(0, NO_IN, OBJECT_PATTERN, self.object_pattern_element)
             self.expect("}")
             return self.finish("Pattern", pos, flags)
         return self.binding_name(private_code)
@@ -1255,9 +1314,18 @@ class Reader(Scanner):
         if tok == "yield" and (self.context & YIELD or self.ahead(self.next_is_word_or_literal_on_line)):
             return self.yield_expression()
         if tok in {"(", "<", "async", "=>"}:
+            if tok in {"<", "async"} and (self.attempts or self.start < self.far) and not self.stars:
+                return self.once(self.assignment_with_arrow, typed_arrows)
             arrow = self.arrow_function(typed_arrows)
             if arrow is not None:
                 return arrow
+        return self.assignment_without_arrow(typed_arrows)
+
+    def assignment_with_arrow(self, typed_arrows):
+        arrow = self.arrow_function(typed_arrows)
+        return arrow if arrow is not None else self.assignment_without_arrow(typed_arrows)
+
+    def assignment_without_arrow(self, typed_arrows):
         pos = self.full
         result = self.binary(0)
         tok = self.tok
@@ -1270,7 +1338,7 @@ class Reader(Scanner):
         if self.tok != "?":
             return result
         self.next()
-        flags = result.flags | self.within(0, NO_IN | DECORATOR, self.assignment, False).flags
+        flags = result.flags | self.within_with(0, NO_IN | DECORATOR, self.assignment, False).flags
         if self.expect(":"):
             flags |= self.assignment(typed_arrows).flags
         else:
@@ -1351,6 +1419,7 @@ class Reader(Scanner):
         arrow = self.parenthesized_arrow(False, typed_arrows)
         self.attempts -= 1
         if arrow is None:
+            self.far = max(self.far, self.start)
             self.no_arrows[at] = None
         return arrow
 
@@ -1387,23 +1456,28 @@ class Reader(Scanner):
         last = self.tok
         self.expect("=>")
         if last in {"=>", "{"}:
-            self.arrow_body(is_async, typed_arrows)
+            # What follows the body can show that this is no arrow function.  Then the body is read again.
+            self.arrow_body(is_async, typed_arrows, not certain and not typed_arrows and colon)
         else:
             self.name()
         if not typed_arrows and colon and self.tok != ":":
             return None
         return self.finish("Arrow", pos)
 
-    def arrow_body(self, is_async, typed_arrows):
+    def arrow_body(self, is_async, typed_arrows, uncertain=False):
+        uncertain = (uncertain or self.start < self.far) and not self.stars
         function = ASYNC if is_async else 0
         tok = self.tok
         if tok == "{":
-            self.function_block(function)
+            self.function_block(function, uncertain=uncertain)
         elif tok not in {";", "function", "class"} and self.starts_statement() and (tok == "@" or not self.starts_expression()):
             self.function_block(function | NO_BRACE)
         else:
             nested, self.nested = self.nested, True
-            self.within(AWAIT if is_async else 0, YIELD if is_async else YIELD | AWAIT, self.assignment, typed_arrows)
+            kept = self.context
+            self.context = kept & ~(YIELD | AWAIT) | (AWAIT if is_async else 0)
+            self.once(self.assignment, typed_arrows) if uncertain else self.assignment(typed_arrows)
+            self.context = kept
             self.nested = nested
 
     # --- operators
@@ -1481,7 +1555,7 @@ class Reader(Scanner):
             at = self.start
             self.next()
             self.next()
-            name = self.word()
+            name = self.keyword()
             result = self.finish("MetaProperty", pos, name.flags)
             if name.more == "meta":
                 self.imports_meta.append(at)
@@ -1737,16 +1811,16 @@ class Reader(Scanner):
         flags = of_name(name)
         if not named or self.tok == ":":
             self.expect(":")
-            flags |= self.within(0, NO_IN, self.assignment, True).flags
+            flags |= self.within_with(0, NO_IN, self.assignment, True).flags
         elif self.optional("="):
-            flags |= self.within(0, NO_IN, self.assignment, True).flags
+            flags |= self.within_with(0, NO_IN, self.assignment, True).flags
         return self.finish("PropertyAssignment", pos, flags & AWAITS)
 
     def new_expression(self):
         pos = self.full
         self.next()
         if self.optional("."):
-            return self.finish("MetaProperty", pos, self.word().flags)
+            return self.finish("MetaProperty", pos, self.keyword().flags)
         at = self.full
         callee = self.member_rest(at, self.primary(), False)
         if callee.kind == "WithTypes":
@@ -1776,11 +1850,11 @@ class Reader(Scanner):
         self.context = kept
         return self.finish("FunctionExpression", pos)
 
-    def function_block(self, function, code=1005):
+    def function_block(self, function, code=1005, uncertain=False):
         kept = self.context
         self.context = kept & ~(YIELD | AWAIT | DECORATOR) | (YIELD if function & GENERATOR else 0) | (AWAIT if function & ASYNC else 0)
         nested, self.nested = self.nested, True
-        self.block(bool(function & NO_BRACE), code)
+        self.once(self.block, False) if uncertain else self.block(bool(function & NO_BRACE), code)
         self.nested = nested
         self.context = kept
 
@@ -1815,7 +1889,11 @@ class Reader(Scanner):
     # --- modifiers and classes ----------------------------------------------------------------------------------------
 
     def contextual_modifier(self, word):
-        return self.tok == word and self.attempt(self.can_follow_modifier)
+        start = self.start
+        if self.tok == word and self.attempt(self.can_follow_modifier):
+            self.decisions.append(("modifier", start))
+            return True
+        return False
 
     def decorator(self, modifiers):
         pos = self.full
@@ -1856,7 +1934,7 @@ class Reader(Scanner):
 
     def words(self, found, constants, static_blocks):
         while self.tok in _MODIFIERS:
-            pos, tok = self.full, self.tok
+            pos, tok, start = self.full, self.tok, self.start
             if tok == "const" and constants:
                 if not self.attempt(self.next_follows_modifier_on_line):
                     return
@@ -1864,6 +1942,7 @@ class Reader(Scanner):
                 return
             elif not self.attempt(self.can_follow_modifier):
                 return
+            self.decisions.append(("modifier", start))
             found.add(tok, 0, pos, self.full)
 
     def next_follows_modifier_on_line(self):
@@ -1899,8 +1978,8 @@ class Reader(Scanner):
         result = self.left_hand_side()
         if result.kind == "WithTypes":
             return result
-        if self.tok in {"<", "<<"}:
-            self.decisions.append(("type arguments", self.start))
+        if self.tok == "<":
+            self.decisions.append(("base arguments", self.start))
         self.optional_type_arguments()
         return self.finish("WithTypes", pos, result.flags & AWAITS)
 
@@ -2050,7 +2129,7 @@ class Reader(Scanner):
         return self.token("Empty")
 
     def block_statement(self):
-        return self.block(False)
+        return self.once(self.block, False) if self.start < self.far and self.nested and not self.stars else self.block(False)
 
     def variable_statement(self):
         return self.variables(self.full, None)
@@ -2118,7 +2197,7 @@ class Reader(Scanner):
             else:
                 flags = self.within(NO_IN, 0, self.expression).flags
         if self.expect("of") if awaited else self.optional("of"):
-            flags |= self.within(0, NO_IN, self.assignment, True).flags
+            flags |= self.within_with(0, NO_IN, self.assignment, True).flags
         elif self.optional("in"):
             flags |= self.expression_with_in().flags
         else:
@@ -2240,6 +2319,8 @@ class Reader(Scanner):
             self.next()
             if self.tok == "as":
                 self.next()
+                if self.tok == "namespace":
+                    self.decisions.append(("declaration", self.start))
                 self.expect("namespace")
                 self.name()
                 self.semicolon()
@@ -2261,12 +2342,13 @@ class Reader(Scanner):
         return self.finish("Variables", pos, flags)
 
     def declarators(self, in_loop):
+        self.decisions.append(("declaration", self.start))
         if self.tok == "await":
             self.next()
         self.next()
         if self.tok == "of" and self.ahead(lambda: self.next_is_name() and self.next() == ")"):
             return 0
-        return self.within(NO_IN if in_loop else 0, 0 if in_loop else NO_IN, self.separated_items, DECLARATORS, lambda: self.declarator(not in_loop))
+        return self.list_within(NO_IN if in_loop else 0, 0 if in_loop else NO_IN, DECLARATORS, lambda: self.declarator(not in_loop))
 
     def declarator(self, exclamation):
         pos = self.full
@@ -2300,6 +2382,7 @@ class Reader(Scanner):
         return self.finish("Function", pos, OWN_AWAITS if flags & AWAITS and body and "declare" not in kinds else 0)
 
     def interface(self, pos):
+        self.decisions.append(("declaration", self.start))
         self.next()
         self.name()
         self.type_parameters()
@@ -2309,6 +2392,7 @@ class Reader(Scanner):
         return self.finish("Interface", pos)
 
     def type_alias(self, pos):
+        self.decisions.append(("declaration", self.start))
         self.next()
         if self.bits & NEW_LINE:
             self.error(1142)
@@ -2321,10 +2405,11 @@ class Reader(Scanner):
         return self.finish("TypeAlias", pos)
 
     def enum(self, pos):
+        self.decisions.append(("declaration", self.start))
         self.next()
         self.name()
         if self.expect("{", absent="{}"):
-            self.within(0, YIELD | AWAIT, self.separated_items, ENUM_MEMBERS, self.enum_member)
+            self.list_within(0, YIELD | AWAIT, ENUM_MEMBERS, self.enum_member)
             self.expect("}")
         return self.finish("Enum", pos)
 
@@ -2336,8 +2421,8 @@ class Reader(Scanner):
 
     def module(self, pos):
         tok = self.tok
+        self.decisions.append(("declaration", self.start))
         if tok == "global":
-            self.decisions.append(("global", self.start))
             self.scan()    # the name of the declaration, which can have escapes
         else:
             self.next()
@@ -2364,15 +2449,20 @@ class Reader(Scanner):
 
     def import_declaration(self, pos):
         self.next()
+        start, known = self.start, len(self.decisions)
         name = self.name() if self.is_name() else None
         phase = None
         if (name is not None and name.more == "type" and (self.tok != "from" or self.is_name() and self.ahead(lambda: self.next_in({"from", "="})))
                 and (self.is_name() or self.tok in {"*", "{"})):
             phase = "type"
+            del self.decisions[known:]
+            self.decisions.append(("modifier", start))
             name = self.name() if self.is_name() else None
         elif name is not None and name.more == "defer" and (
                 not self.ahead(lambda: self.next_is(STRING)) if self.tok == "from" else self.tok not in {",", "="}):
             phase = "defer"
+            del self.decisions[known:]
+            self.decisions.append(("modifier", start))
             name = self.name() if self.is_name() else None
         if name is not None and self.tok not in {",", "from"} and phase != "defer":
             self.expect("=")
@@ -2431,28 +2521,41 @@ class Reader(Scanner):
         return (self.literal() if self.tok == STRING else self.word()), keyword
 
     def specifier(self, imported):
-        pos = self.full
+        pos, start, known = self.full, self.start, len(self.decisions)
         can_export = _WORDS | {STRING}
         name, keyword = self.export_name()
-        renamed = False
+        renamed = type_only = False
         if name.kind == "Identifier" and name.more == "type":
             if self.tok == "as":
-                first = self.word()
+                at = self.start
+                first = self.keyword()
                 if self.tok == "as":
-                    second = self.word()
+                    second_at = self.start
+                    second = self.keyword()
                     renamed = True
                     if self.tok in can_export:
+                        type_only = True
+                        self.decisions.extend((("name", at), ("as", second_at)))
                         name, keyword = self.export_name()
                     else:
+                        self.decisions.extend((("as", at), ("name", second_at)))
                         name = second
                 elif self.tok in can_export:
                     renamed = True
+                    self.decisions.append(("as", at))
                     name, keyword = self.export_name()
                 else:
+                    type_only = True
+                    self.decisions.append(("name", at))
                     name = first
             elif self.tok in can_export:
+                type_only = True
                 name, keyword = self.export_name()
+            if type_only:
+                del self.decisions[known]
+                self.decisions.append(("modifier", start))
         if not renamed and self.tok == "as":
+            self.decisions.append(("as", self.start))
             self.next()
             name, keyword = self.export_name()
         if imported:
@@ -2683,7 +2786,7 @@ class TwoReadings:
         self.again.is_nested = self.is_nested
         self.decisions = 0     # how many decisions of the first reading have been looked at for this
         self.rows = []         # the statements of the first reading
-        self.gaps = {}         # by the index of a statement: what is missing in it, and the tokens that its lists have skipped
+        self.gaps = {}         # by the index of a statement: what is missing in it
         self.skipped = []      # the tokens that belong to none: (start, end)
         self.reached = []      # how far the diagnostics of the first reading have come, in the order in which they were reported
         self.ended = False
@@ -2700,10 +2803,10 @@ class TwoReadings:
         reader = self.first
         while reader.tok != END:
             if reader.starts_element(STATEMENTS, False):
-                absent, ignored = len(reader.absent), len(reader.ignored)
+                absent = len(reader.absent)
                 row = reader.statement()
-                if absent < len(reader.absent) or ignored < len(reader.ignored):
-                    self.gaps[len(self.rows)] = reader.absent[absent:], reader.ignored[ignored:]
+                if absent < len(reader.absent):
+                    self.gaps[len(self.rows)] = reader.absent[absent:]
                 self.rows.append(row)
                 self.flags |= row.flags
                 return True

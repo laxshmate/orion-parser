@@ -1,4 +1,7 @@
 """Diagnostics around ``await``, where the compiler reads a file twice.  The expected values are those of TypeScript 5.9.3."""
+from pathlib import Path
+import subprocess
+import sys
 import time
 
 import pytest
@@ -171,3 +174,59 @@ def test_a_failed_attempt_at_an_arrow_function_leaves_a_trace():
     """After the attempt at ``({ *`` the compiler takes itself for the inside of a function until the end of the file."""
     assert verdict("x.mts", "({ m(@d(await /x) x) {} });")[0] == 1161
     assert verdict("x.mts", "({ *m(@d(await /x) x) {} });") == ["ExpressionStatement"]
+
+
+def tree_of(source, name="x.ts"):
+    pipeline = TypeScriptPipeline(name)
+    pipeline.ast_shape = "estree"
+    return pipeline.parse(source)["body"]
+
+
+@pytest.mark.parametrize("base, kind, end", [
+    ("new a<T>", "NewExpression", 21), ("a?.b<T>", "ChainExpression", 20), ("a?.[b]<T>", "ChainExpression", 22), ("a?.()<T>", "ChainExpression", 21), ("new a.b<T>", "NewExpression", 23),
+])
+def test_type_arguments_of_a_base(base, kind, end):
+    [node] = tree_of(f"class C extends {base} {{}}")
+    assert (node["superClass"]["type"], node["superClass"]["range"]) == (kind, [16, end])
+    assert node["superTypeArguments"]["range"] == [end, end + 3]
+
+
+@pytest.mark.parametrize("source, name", [("class C { [public out] }", "out"), ("class C { [public async]: T }", "async"), ("class C { [static readonly] }", "readonly")])
+def test_a_modifier_and_a_name_in_an_index_signature(source, name):
+    [parameter] = tree_of(source)[0]["body"]["body"][0]["parameters"]
+    start = source.index(name)
+    assert parameter["parameter"]["name"] == name and parameter["parameter"]["range"] == [start, start + len(name)]
+
+
+@pytest.mark.parametrize("source, kind", [
+    ("export type \\u0061wait = {};", "ExportNamedDeclaration"), ("interface \\u0061wait {}\nexport {}", "TSInterfaceDeclaration"), ("import type y\\u0069eld from 'm';", "ImportDeclaration"),
+    ("function f(yie\\u{6c}d): asserts yie\\u{6c}d {}", "FunctionDeclaration"), ("type T = (st\\u0061tic) => st\\u0061tic is a;", "TSTypeAliasDeclaration"),
+    ("import { type \\u0061s as } from 'm';", "ImportDeclaration"), ("return\n@d class A {}", "ReturnStatement"), ("class C extends 1 implements a {}", "ClassDeclaration"),
+])
+def test_names_that_are_words_of_the_language(source, kind):
+    assert verdict("x.ts", source)[0] == kind
+
+
+@pytest.mark.parametrize("before, inside, behind", [
+    ("x = ", "a => ", ""), ("x = ", "(a, ", ")"), ("let a: ", "T<", ">"), ("", "f(", ")"), ("x = ", "[(a, ", ")]"), ("x = ", "({a: ", "})"), ("x = ", "f(a<(", "))"), ("x = ", "`${(a, ", ")}`"),
+    ("type T = ", "(", ")"), ("type T = ", "(a: ", ") => b"),
+])
+def test_deep_nesting(before, inside, behind):
+    assert len(tree_of(before + inside * 8000 + "b" + behind * 8000)) == 1
+
+
+@pytest.mark.parametrize("source, answer", [
+    ("x = " + "({ [<" * 200 + "(1)" + ">1]: a })" * 200, ["ExpressionStatement"]), ("x = " + "a ? (b): T { " * 2000 + "1" + "}" * 2000, (1005, 15, 1)),
+    ("x = " + "a ? (b) : c => " * 1000 + "c", ["ExpressionStatement"]), ("type T = " + "({ a = <" * 200 + "b" + ">1 }) => c" * 200, ["TSTypeAliasDeclaration"]),
+])
+def test_what_an_attempt_has_read_is_not_read_again(source, answer):
+    start = time.process_time()
+    assert verdict("x.ts", source) == answer
+    assert time.process_time() - start < 5
+
+
+def test_the_grammar_reads_what_the_reader_has_read():
+    """The nodes of both parsers on random files, see check_ts_two_parsers.py."""
+    script = Path(__file__).parents[3] / "tools/conformance/check_ts_two_parsers.py"
+    result = subprocess.run([sys.executable, str(script), "--random", "test", "1500"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

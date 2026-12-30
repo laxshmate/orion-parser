@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from orionparser.languages.javascript.pipeline import JavaScriptPipeline, JavaScriptModulePipeline
+from orionparser.languages.javascript.pipeline import JavaScriptModulePipeline, JavaScriptPipeline, SourceSyntaxError
 
 
 def positionless(node):
@@ -76,3 +76,12 @@ def test_test262_unary_base_error(base):
     assert str(error.value) == f"line 1, column {len(base) + 2}: unexpected '**'"
     expr = JavaScriptPipeline().parse(f"({base}) ** 2;")["body"][0]["expression"]
     assert expr["operator"] == "**" and expr["left"]["type"] == "UnaryExpression"
+
+
+@pytest.mark.parametrize("word", ["get", "set"])
+def test_a_field_named_like_an_accessor_before_a_generator(word):
+    [declaration] = JavaScriptPipeline().parse(f"class C {{ {word}\n*a() {{}} }}")["body"]
+    field, method = declaration["body"]["body"]
+    assert (field["type"], field["key"]["name"], method["type"], method["value"]["generator"]) == ("PropertyDefinition", word, "MethodDefinition", True)
+    with pytest.raises(SourceSyntaxError):
+        JavaScriptPipeline().parse(f"class C {{ {word} *a() {{}} }}")

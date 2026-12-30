@@ -118,26 +118,6 @@ _DECORATOR_BARRIERS = frozenset({"FN_OPEN", "GEN_OPEN", "ASYNC_OPEN", "ASYNC_GEN
                                  "NS", "TS_MODULE", "INTERFACE", "TYPE_ALIAS"})
 
 
-def no_pattern(node, grouped):
-    """Whether a parenthesis or "this" inside an array or an object keeps the compiler from reading it as a pattern."""
-    pending = [(node, False)]
-    while pending:
-        node, inner = pending.pop()
-        kind = node["type"]
-        if inner and (id(node) in grouped or kind == "ThisExpression"):
-            return True
-        if kind == "AssignmentExpression" and node["operator"] == "=":
-            pending.append((node["left"], inner))
-        elif kind == "SpreadElement":
-            pending.append((node["argument"], inner))
-        elif kind == "ArrayExpression":
-            pending.extend((element, True) for element in node["elements"] if element is not None)
-        elif kind == "ObjectExpression":
-            pending.extend((item["value"] if item["type"] == "Property" else item, True) for item in node["properties"]
-                           if item["type"] != "Property" or item["kind"] == "init" and not item.get("method"))
-    return False
-
-
 _PARAMETER_PROPERTY_MODIFIERS = {"public", "private", "protected", "readonly", "override"}
 _PARAMETER_MODIFIERS = _PARAMETER_PROPERTY_MODIFIERS | {"abstract", "accessor", "async", "declare", "default", "in", "out", "static", "export"}
 
@@ -157,6 +137,9 @@ _NON_TYPE_LIST_KEYWORDS = (Grammar.keywords.keys() | Grammar.reserved) - {
     "let", "this", "typeof", "void", "new", "function", "import", "null", "true", "false",
 }
 
+# What a name can be for the grammar.
+_NAME_KINDS = frozenset({"IDENTIFIER", "TYPE_NAME", "TUPLE_LABEL", "JSX_NAME"})
+
 _IDENTIFIER_EXCLUDED_SCOPES = {
     "await": {"async", "async parameters", "async generator", "async generator parameters", "static block"},
     "yield": {"generator", "generator parameters", "async generator", "async generator parameters"},
@@ -164,7 +147,7 @@ _IDENTIFIER_EXCLUDED_SCOPES = {
 
 
 class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, DeclarationRules, JSDocTypeRules, TypeRules, Grammar):
-    widen_left = frozenset({"CLASS_MODIFIER", "CLASS_STATIC", "DECL_MODIFIER", "DECLARE", "ABSTRACT", "TYPE_MEMBER_MODIFIER",
+    widen_left = frozenset({"CLASS_MODIFIER", "CLASS_STATIC", "ASYNC_METHOD", "async_class_prefix", "DECL_MODIFIER", "DECLARE", "ABSTRACT", "TYPE_MEMBER_MODIFIER",
                             "declaration_decorator", "element_decorator", "expression_decorator", "COVER_MODIFIER",
                             "cover_modifiers", "TYPE_OR", "TYPE_AND", "type_member_modifiers", "PARAM_MODIFIER", "OBJECT_MODIFIER",
                             "OBJECT_DECORATED_MODIFIER",
@@ -172,6 +155,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
     require_simple_strict_parameters = False
     diagnose_strict_parameters = False
     check_duplicate_proto = False
+    check_export_names = False
     allow_html_comments = False
     allow_legacy_numeric_literals_and_escapes = False
     typescript_regexp = True
@@ -483,68 +467,11 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 raise self.error(len(self.source), f"expected '{spelling}' in template substitution",
                                  code=1005, length=0)
 
-    def missing_substitution(self, token):
-        # The compiler diagnoses the closing brace as a single token before
-        # rescanning the rest of a template tail.
-        length = 1 if token.type in {"TEMPLATE_MIDDLE", "TEMPLATE_TAIL"} else len(token.value)
-        if token.expects_substitution_type:
-            return self.error(token.lexpos, "type expected", code=1110, length=length)
-        return self.error(token.lexpos, "expression expected", code=1109, length=length)
-
     def token_error(self, token, message, code):
         length = getattr(token, "end_pos", token.lexpos + len(token.value)) - token.lexpos
         if token.type.endswith(("TEMPLATE_MIDDLE", "TEMPLATE_TAIL")):
             length = 1    # the compiler has read a brace, and the rest of the template only after an expression
         return self.error(token.lexpos, message, code=code, length=length)
-
-    def type_parameter_value_error(self, parser, token):
-        stack = parser.symstack
-        index = len(stack) - 1
-        complete = stack[index].type in {"ts_type", "exponential"}
-        if complete:
-            index -= 1
-        separator = stack[index]
-        if separator.type not in {"EXTENDS", "EXPRESSION_EXTENDS", "ASSIGN"}:
-            return None
-        index -= 1
-        if separator.type == "ASSIGN" and stack[index].type in {"ts_type", "exponential"}:
-            index -= 2  # skip the constraint and its extends token
-        if index < 2 or stack[index].type != "identifier":
-            return None
-        index -= 1
-        while stack[index].type == "TYPE_PARAM_MODIFIER":
-            index -= 1
-        if stack[index].type not in {"PARAM_LT", "GENERIC_ARROW_LT"} and not (
-                stack[index].type == "COMMA" and stack[index - 1].type == "ts_param_list"):
-            return None
-        if complete:
-            if token is None:
-                return self.error(len(self.source), "expected '>' after type parameters", code=1005, length=0)
-            return self.token_error(token, "expected a separator after the type parameter", 1005)
-        expression = separator.type == "EXPRESSION_EXTENDS" or (
-            separator.type == "EXTENDS" and token is not None and token.value.startswith(">"))
-        code, message = (1109, "expression expected") if expression else (1110, "type expected")
-        if token is None:
-            end = getattr(separator, "end_pos", separator.lexpos + len(separator.value))
-            return self.error(end, message, code=code, length=0)
-        if token.value.startswith(">"):
-            # Before operator rescanning, the compiler sees one closing angle.
-            return self.error(token.lexpos, message, code=code, length=1)
-        if token.type in {"COMMA", "SEMICOLON", "RPAREN", "RBRACKET", "RBRACE", "ASSIGN", "COLON", "ARROW"}:
-            return self.token_error(token, message, code)
-        return None
-
-    def missing_property_name(self, operator, token):
-        if token is None:
-            end = len(self.source) if operator.type == "OPTIONAL" else operator.lexpos + 1
-            return self.error(end, "end of input where a property name was required", code=1003, length=0)
-        if token.type == "PRIVATE_NAME":
-            # parseRightSideOfDot reads the entire private name before
-            # attaching a zero-width diagnostic in an ordinary entity name.
-            return self.error(token.end_pos, "identifier expected after property access", code=1003, length=0)
-        if token.value.startswith(">"):
-            return self.error(token.lexpos, "identifier expected after property access", code=1003, length=1)
-        return self.token_error(token, f"{token.value!r} where a property name was required", 1003)
 
     def missing_semicolon_after_name(self, name, start, end, token):
         if name in {"interface", "type", "module", "namespace"}:
@@ -625,9 +552,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         following = peek()
         if not following:
             return False
-        if word == "readonly" and following.type == "LBRACKET" and peek(3) and peek(3).type == "IN":
-            if accepts_lookahead(parser, "MAPPED_READONLY"):
-                return False
         if word == "static":
             for symbol in reversed(parser.symstack):
                 if symbol.type == "type_member_modifiers":
@@ -638,7 +562,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                         return False
                 else:
                     break
-        return self.member_modifier_follows(word, token, peek)
+        return self.is_modifier(token)
 
     def type_parameter_modifier(self, parser, token, previous, peek):
         # An export or default token cannot itself start the TypeParameters
@@ -651,55 +575,13 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                     break
                 if sym.value == "static":
                     return False
-        return self.member_modifier_follows(token.value, token, peek, class_member=True)
+        return self.is_modifier(token)
 
-    @staticmethod
-    def default_modifier_follows(peek, distance):
-        head = peek(distance)
-        if not head:
-            return False
-        if head.value in {"class", "function", "interface"} or head.type == "AT":
-            return True
-        tail = peek(distance + 1)
-        return bool(tail and tail.lineno == head.lineno and
-                    (head.value, tail.value) in {("abstract", "class"), ("async", "function")})
+    def is_declaration(self, token):
+        return token.lexpos in self.decisions["declaration"] or hasattr(token, "missing_identifier")
 
-    def member_modifier_follows(self, word, token, peek, *, class_member=False):
-        following = peek()
-        if following is None:
-            return False
-        if word == "const" and not class_member:
-            return following.value == "enum"
-        if word == "default" or (word == "export" and following.value == "default"):
-            return self.default_modifier_follows(peek, 2 if word == "export" else 1)
-        if word == "export":
-            if following.value == "type":
-                following = peek(2)
-            if class_member and following and following.type == "AT":
-                return True
-            if not following or following.value == "as" or following.type == "MULTIPLY":
-                return False
-        elif word != "static" and following.lineno != token.lineno:
-            return False
-        return following.type in {"LBRACKET", "MULTIPLY", "IDENTIFIER", "RESERVED", "PRIVATE_NAME", "NUMBER", "STRING"} or following.value in self.keywords
-
-    def parameter_modifier_before(self, token, peek, distance=1):
-        following = peek(distance)
-        if not following or getattr(token, "escaped", False) or token.value not in _PARAMETER_MODIFIERS:
-            return False
-        if token.value == "default" or (token.value == "export" and following.value == "default"):
-            return self.default_modifier_follows(peek, distance + int(token.value == "export"))
-        if token.value == "export":
-            if following.value == "type":
-                following = peek(distance + 1)
-            if following and following.type == "AT":
-                return True
-            if not following or following.value == "as" or following.type == "LBRACE":
-                return False
-        elif token.value != "static" and following.lineno != token.lineno:
-            return False
-        return (following.type in {"IDENTIFIER", "LET", "RESERVED", "PRIVATE_NAME", "THIS", "ELLIPSIS", "LBRACE", "LBRACKET"}
-                or following.value in _PARAMETER_MODIFIERS)
+    def is_modifier(self, token):
+        return token.lexpos in self.decisions["modifier"]
 
     def can_follow_declaration_of(self, token, peek):
         name = peek()
@@ -723,29 +605,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             return False
         return token.type in {"IDENTIFIER", "LET"} or (token.type == "RESERVED" and
                 (token.value in STRICT_IDENTIFIERS or token.value == "await"))
-
-    @staticmethod
-    def missing_arrow_kind(parser):
-        stack = parser.symstack
-        i = len(stack) - 1
-        if stack[i].type == "return_annotation":
-            i -= 1
-        if stack[i].type in {"formal_list", "async_formals"}:
-            i -= 1
-        elif stack[i].type == "RPAREN":
-            i -= 1
-            while stack[i].type in {"parameters", "rest_parameter", "COMMA"}:
-                i -= 1
-        else:
-            return None
-        if stack[i].type == "ARROW_PARAMS" and accepts_lookahead(parser, "ARROW"):
-            return "ARROW"
-        if stack[i].type == "ASYNC_PARAMS":
-            i -= 1
-        if (stack[i].type == "ts_params" and stack[i - 1].type == "ASYNC_ARROW_HEAD"
-                and accepts_lookahead(parser, "ASYNC_ARROW")):
-            return "ASYNC_ARROW"
-        return None
 
     @staticmethod
     def exported_head(stack, index):
@@ -792,88 +651,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         error = self.error(start, "unterminated RegExp literal", code=1161, length=end - start)
         raise error
 
-    def await_context_boundaries(self, parser, token, previous, scope):
-        stack = parser.symstack
-        if stack[-1].type == "SEMICOLON":
-            return False  # The statement is complete, but yacc reduces it only with this token.
-        computed = False
-        for i in range(len(stack) - 1, 1, -1):
-            kind = stack[i].type
-            if kind == "class_elements":
-                # An unreduced bracket after the member modifiers starts a computed key.
-                key = i + 1
-                while key < len(stack) and stack[key].type in {
-                    "CLASS_MODIFIER", "CLASS_STATIC", "ASYNC_METHOD", "MULTIPLY", "CLASS_ACCESSOR",
-                    "async_class_prefix", "element_decorator"
-                }:
-                    key += 1
-                if key == len(stack) or stack[key].type != "LBRACKET":
-                    return False
-                head = i - 3  # class keyword or name, followed by heritage and LBRACE
-                if stack[head].type == "identifier":
-                    head -= 1
-                if stack[head].type not in {"DECL_CLASS", "DEFAULT_CLASS", "CLASS"}:
-                    return False
-                computed = True
-                if self.exported_head(stack, head) or scope in {"async", "async generator"}:
-                    break
-                continue
-            if not computed and kind in {"DEFAULT_FUNCTION", "DEFAULT_ASYNC", "DEFAULT_CLASS", "DEFAULT_INTERFACE"}:
-                return False
-            if kind in {"DEFAULT", "ASSIGN"} and stack[i - 1].type == "EXPORT":
-                break
-            if kind == "FROM":
-                clause = [symbol.type for symbol in stack[max(i - 5, 0):i]]
-                if "EXPORT" in clause and "IMPORT" not in clause:
-                    break    # the compiler reads the module name of an export in the await context
-            if kind in {"ARROW", "ASYNC_ARROW", "FN_OPEN", "ASYNC_OPEN", "GEN_OPEN", "ASYNC_GEN_OPEN",
-                        "FN_PARAMS", "ASYNC_PARAMS", "GEN_PARAMS", "ASYNC_GEN_PARAMS", "ARROW_PARAMS", "FIELD_ASSIGN", "STATIC_OPEN"}:
-                return False
-            if kind != "heritage_clauses":
-                continue
-            j = i - 1
-            while stack[j].type in {"ts_params", "identifier"}:
-                j -= 1
-            if stack[j].type not in {"CLASS", "DECL_CLASS", "DEFAULT_CLASS"}:
-                if (stack[j].type in {"INTERFACE", "DEFAULT_INTERFACE"} and not self.declaration_file
-                        and (scope in {"async", "async generator", "static block"} or (scope == "module" and self.in_await_context))
-                        and (previous.type == "EXTENDS" or (previous.type == "COMMA" and stack[-2].type == "heritage_list"))):
-                    raise self.token_error(token, "expression expected in heritage clause", 1109)
-                return False
-            exported = self.exported_head(stack, j)
-            bare = (i == len(stack) - 2 and previous.type in {"EXTENDS", "IMPLEMENTS"}) or (
-                i == len(stack) - 4 and previous.type == "COMMA" and stack[-2].type == "heritage_list")
-            # The outer heritage type-argument list also stops before an
-            # await that cannot start a type in this declaration context.
-            clause = [sym.type for sym in stack[i + 2:]]
-            if clause[:2] == ["heritage_list", "COMMA"]:
-                clause = clause[2:]
-            at_type_argument = clause in (["chain", "TYPE_LT"], ["chain", "TYPE_LT", "ts_type_list", "COMMA"])
-            if bare or at_type_argument:
-                top_level = not any(sym.type in {"LBRACE", "FN_OPEN", "ASYNC_OPEN", "GEN_OPEN", "ASYNC_GEN_OPEN"}
-                                    for sym in stack[:j])
-                if exported and top_level and not self.declaration_file:
-                    # TS reparses the following await as a separate source-file statement.
-                    return ("TYPE_GT", "MISSING_CLASS_BODY") if at_type_argument else ("MISSING_CLASS_BODY",)
-                module_await = bare and scope == "module" and top_level and not (self.declaration_file or self.ambient_depth)
-                if exported or module_await or scope in {"async", "async generator"}:
-                    if at_type_argument:
-                        raise self.error(token.lexpos, "expected > in heritage type arguments (TS1005)")
-                    raise self.error(token.lexpos, "expression expected in heritage clause (TS1109)")
-            elif exported and accepts_lookahead(parser, "AWAIT") and not accepts_lookahead(parser, "RESERVED"):
-                token.type = "AWAIT"
-                token.await_expression = True
-            return False
-        else:
-            return False
-        if accepts_lookahead(parser, "RESERVED"):
-            token.type = "RESERVED"
-            token.await_property_name = True
-        elif accepts_lookahead(parser, "AWAIT"):
-            token.type = "AWAIT"
-            token.await_expression = True
-        return False
-
     def declaration_decorator_scope(self, stack, end, scope):
         """The scope of what stands behind stack[end].  In a long row of decorators only the last ones are looked at."""
         known, symbol, outer, found = self.decorator_scope
@@ -917,82 +694,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                     (following.type == "QUESTION" and peek(2) and peek(2).type == "COLON")))
 
     @staticmethod
-    def global_declaration_follows(token):
-        return token and (token.type in {"LBRACE", "EXPORT"} or
-                          (token.type == "IDENTIFIER" and token.value not in _TS_IDENTIFIER_KEYWORDS))
-
-    @staticmethod
-    def in_decorated_declaration(parser):
-        for symbol in reversed(parser.symstack):
-            if symbol.type in {"DECL_AT", "DEFAULT_AT", "declaration_decorator", "default_decorator"}:
-                return True
-            if symbol.type in {"module_items", "body", "class_elements"}:
-                break
-        return False
-
-    def type_declaration_name(self, head, name, scope):
-        if name.value == "await" and scope == "module":
-            return self.declaration_file
-        return self.arrow_head_identifier(name, scope)
-
-    def recover_type_declaration_name(self, following, error):
-        raise error
-
-    def require_type_declaration_name(self, head, name):
-        alias = head.value == "type"
-        if alias and (name.lineno if name else self.lexer.lineno) != head.lineno and not hasattr(name, "missing_identifier"):
-            if name is None:
-                raise self.error(len(self.source), "line break after type", code=1142, length=0)
-            raise self.token_error(name, "line break after type", 1142)
-        if name is None:
-            end = getattr(head, "end_pos", head.lexpos + len(head.value))
-            raise self.error(end, f"identifier expected after {head.value}", code=1003, length=0)
-        if not self.type_declaration_name(head, name, getattr(head, "enclosing_scope", None)):
-            reserved = name.value in self.keywords or name.value in self.reserved
-            code = 1359 if reserved and name.value not in {"await", "yield"} else 1003
-            self.recover_type_declaration_name(name, self.token_error(name, f"identifier expected after {head.value}", code))
-
-    def starts_modified_declaration(self, token, peek):
-        prefixes = {"abstract", "accessor", "async", "declare", "private", "protected", "public", "readonly", "static"}
-        distance = 1
-        word = token
-        while word.value in prefixes or word.value == "export":
-            following = peek(distance)
-            if not following or (word.value not in {"static", "export"} and following.lineno != word.lineno):
-                return False
-            if word.value == "declare" and following.value == "type":
-                return True
-            if word.value == "export" and following.value in {"=", "*", "{", "as", "default", "@"}:
-                return True
-            word = following
-            distance += 1
-        if word.value in {"var", "let", "const", "function", "class", "enum"}:
-            return True
-        following = peek(distance)
-        if word.value == "global" and word.lexpos in self.decisions["global"]:
-            return True
-        if not following:
-            return False
-        if word.value == "import":
-            return following.type in {"STRING", "LBRACE", "MULTIPLY", "IDENTIFIER", "RESERVED", "LET"} or following.value in self.keywords
-        if word.value == "await":
-            return following.value == "using" and self.resource_binding_follows(following, peek(distance + 1))
-        if word.value == "using":
-            return self.resource_binding_follows(word, following)
-        if word.value == "global":
-            return self.global_declaration_follows(following)
-        if following.lineno != word.lineno:
-            return False
-        if word.value in {"interface", "type"}:
-            return self.type_declaration_name(word, following, getattr(token, "enclosing_scope", None))
-        if word.value in {"defer", "namespace", "module"}:
-            return (following.type in {"IDENTIFIER", "LET"} or following.value in STRICT_IDENTIFIERS or
-                    (following.value == "await" and getattr(token, "enclosing_scope", None) in {"ordinary", "generator"}) or
-                    (word.value in {"namespace", "module"} and following.type == "STRING") or
-                    (word.value == "using" and following.type == "LBRACE"))
-        return False
-
-    @staticmethod
     def class_prefix_symbols(parser):
         for symbol in reversed(parser.symstack):
             if symbol.type == "async_class_prefix":
@@ -1027,9 +728,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
     @staticmethod
     def binding_identifier(token):
         return token.type in {"IDENTIFIER", "LET"} or token.value in STRICT_IDENTIFIERS or token.value == "await"
-
-    def resource_binding_follows(self, using, binding):
-        return binding and binding.lineno == using.lineno and (binding.type == "LBRACE" or self.binding_identifier(binding))
 
     def check_type_list_start(self, parser, token, previous, peek):
         if previous is None or previous.type not in {"LBRACKET", "TYPE_INDEX", "TYPE_LT", "CALL_TYPE_LT", "JSX_TYPE_LT", "COMMA"}:
@@ -1086,51 +784,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             return self.token_error(token, "reserved variable name", 1389)
         return self.token_error(token, "variable declaration expected", 1134)
 
-    def missing_identifier_error(self, parser, token, previous):
-        """Diagnose a missing binding or operand only when yacc can accept the insertion."""
-        if previous and parser.symstack[-1] is previous:
-            if previous.type in {"DOT", "OPTIONAL"} and accepts_lookahead(parser, "IDENTIFIER", token.type):
-                return self.missing_property_name(previous, token)
-            if previous.type == "COLON":
-                if accepts_lookahead(parser, "TYPE_OPERATOR"):
-                    # A type member may end with an inserted semicolon before }.
-                    terminator = "SEMICOLON" if token.type == "RBRACE" else token.type
-                    if accepts_lookahead(parser, "IDENTIFIER", terminator):
-                        return self.token_error(token, f"{token.value!r} where a type was required", 1110)
-                if accepts_lookahead(parser, "IDENTIFIER", token.type):
-                    key = parser.symstack[-2].type
-                    if key == "object_key":
-                        return self.token_error(token, "expression expected", 1109)
-                    if key == "property_key":
-                        return self.token_error(token, "binding identifier expected", 1003)
-            if (token.type in {"RBRACE", "RBRACKET", "RPAREN", "COMMA"}
-                    and previous.type in {"ASSIGN", "COMPOUND_ASSIGN", "PLUS", "MINUS", "MULTIPLY", "DIVIDE",
-                                          "REMAINDER", "POWER", "RELATION", "EQUALITY", "SHIFT", "AND", "OR",
-                                          "COALESCE", "BIT_AND", "BIT_OR", "BIT_XOR", "NOT", "BIT_NOT", "AWAIT"}
-                    and accepts_lookahead(parser, "REGEXP") and accepts_lookahead(parser, "IDENTIFIER", token.type)):
-                return self.token_error(token, "expression expected", 1109)
-        if token.type in {"RBRACE", "RBRACKET", "RPAREN"}:
-            return None
-        if token.type == "SEMICOLON":
-            if (accepts_lookahead(parser, "REGEXP")
-                    and not any(accepts_lookahead(parser, kind) for kind in ("EMPTY_SEMI", "FOR_SEMI"))
-                    and any(accepts_lookahead(parser, "IDENTIFIER", kind) for kind in ("SEMICOLON", "FOR_SEMI"))):
-                return self.token_error(token, "expression expected", 1109)
-            return None
-        if not accepts_lookahead(parser, "IDENTIFIER", token.type):
-            return None
-        if self.declaration_name_position(parser, previous):
-            return self.declaration_name_error(parser, previous, token)
-        entries = parser.goto.get(parser.statestack[-1], {})
-        if token.type in {"COLON", "COMMA"} and "property" in entries:
-            return self.token_error(token, "property assignment expected", 1136)
-        if token.type == "COMMA":
-            if "argument" in entries:
-                return self.token_error(token, "argument expression expected", 1135)
-            if "parameter" in entries:
-                return self.token_error(token, "parameter declaration expected", 1138)
-        return None
-
     def recover_expression_before_equals(self, parser, previous, token, upcoming):
         error = self.token_error(token, "expression expected", 1109)
         raise error
@@ -1158,16 +811,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         else:
             raise error
         token.type, token.value, token.end_pos = "COMMA", ",", token.lexpos
-
-    def expression_only_item(self, item):
-        if item["type"] in {"RestElement", "SpreadElement"}:
-            item = item["argument"]
-        if id(item) in self.grouped_patterns:
-            return True
-        if item["type"] == "AssignmentExpression" and item["operator"] == "=":
-            item = item["left"]
-        return (id(item) in self.grouped_patterns or
-                item["type"] not in {"Identifier", "ThisExpression", "ObjectExpression", "ArrayExpression"})
 
     def parenthesized_expression_error(self, items, trailing, opening, closing):
         for index, item in enumerate(items):
@@ -1203,48 +846,34 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         """The number at a token that starts nothing, where a line break has ended a statement or the field of a class."""
         return 1068 if stack_before_shift(parser, "SEMICOLON")[-2:-1] == ["FIELD_ASSIGN"] else 1128
 
-    def expression_list_arrow_error(self, parser, previous, token):
-        stack = parser.symstack
-        if (token.type == "COLON" and stack[-1] is previous and stack[-2].type in {"LPAREN", "COMMA"}
-                and accepts_lookahead(parser, "OPTIONAL_PARAM")):
-            earlier = stack[-3] if stack[-2].type == "COMMA" else None
-            if previous.type == "PRIVATE_NAME" or (earlier and earlier.type in {"cover_items", "arguments"}
-                                                   and any(self.expression_only_item(item) for item in earlier.value)):
-                return self.token_error(token, "unexpected type annotation in expression", 1005)
-        if previous.type in {"JSX_GT", "JSX_SLASH_GT", "JSX_ADJACENT_END"}:
-            if token.lineno > getattr(previous, "end_line", previous.lineno) and accepts_lookahead(parser, "SEMICOLON"):
-                return self.token_error(token, "declaration or statement expected", self.after_line_break(parser))
-            return self.token_error(token, "separator expected after JSX expression", 1005)
-        if previous.type != "RPAREN" or len(stack) < 4:
-            return None
-        i = -2
-        trailing = stack[i].type == "COMMA"
-        if trailing:
-            i -= 1
-        if stack[i].type == "cover_items" and stack[i-1].type == "LPAREN":
-            items = stack[i].value
-            if not any(self.expression_only_item(item) or no_pattern(item, self.grouped_patterns) for item in items):
-                return None
-            list_error = self.parenthesized_expression_error(items, trailing, stack[i-1].lexpos, previous)
-        elif ((stack[i].type == "arguments" and stack[i-1].type == "LPAREN")
-              or (stack[i].type == "LPAREN" and stack[i-1].type in {"member", "call", "optional_chain", "optional_base"})):
-            # A confirmed async arrow uses async_formals. These tokens have
-            # completed a call expression, including calls with spread arguments.
-            list_error = None
-        else:
-            return None
-        if token.type == "COLON" and accepts_lookahead(parser, "COLON"):
-            # The colon belongs to the surrounding conditional or case clause.
-            token.expression_separator = True
-        if list_error:
-            return list_error
-        if getattr(token, "expression_separator", False):
-            return None
-        if token.lineno > previous.lineno and accepts_lookahead(parser, "SEMICOLON"):
-            return self.token_error(token, "declaration or statement expected", self.after_line_break(parser))
-        return self.token_error(token, "separator expected after expression", 1005)
-
     def dialect_token(self, parser, token, previous, peek, upcoming):
+        if token.lexpos not in self.decisions["name"] or hasattr(token, "missing_identifier"):
+            self.classify_token(parser, token, previous, peek, upcoming)
+            if token.type in {"IDENTIFIER", "RESERVED"} and token.value in {"await", "yield"} and not hasattr(token, "missing_identifier"):
+                # It is an operator, although the names of a declaration file or of a script can be spelled like this.
+                following = peek()
+                kind = token.value.upper() if token.value == "await" or following and following.lineno == token.lineno else "BARE_YIELD"
+                if accepts_lookahead(parser, kind):
+                    token.type = kind
+            return
+        # The reader has taken the word for a name, whatever else it can mean here and however it is spelled.
+        token.is_name = True
+        if token.lexpos in self.decisions["predicate"]:
+            token.type = "IDENTIFIER"
+            return
+        try:
+            self.classify_token(parser, token, previous, peek, upcoming)
+        except SourceSyntaxError:
+            if not accepts_lookahead(parser, "IDENTIFIER"):
+                raise
+            token.type = "IDENTIFIER"
+        if token.type not in _NAME_KINDS and accepts_lookahead(parser, "IDENTIFIER"):
+            token.type = "IDENTIFIER"
+
+    def classify_token(self, parser, token, previous, peek, upcoming):
+        if token.lexpos in self.decisions["as"]:
+            token.type = "AS"
+            return
         self.source_lookahead = token
         if token.type == "ASYNC_SINGLE" and previous and previous.type == "LET" and getattr(previous, "starts_statement", False):
             token.type = "IDENTIFIER"    # the binding of a declaration, even on the next line
@@ -1261,75 +890,8 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 return
             error = self.token_error(token, "expected an argument list or member access after super", 1034)
             raise error
-        if (previous and previous.type in {"RELATION", "DIVIDE", "PLUS", "MINUS", "MULTIPLY", "REMAINDER",
-                                          "POWER", "EQUALITY", "SHIFT", "BIT_AND", "BIT_OR", "BIT_XOR", "AND", "OR", "COALESCE"}
-                and (token.value.startswith(">") or token.type == "EQUALITY")
-                and not accepts_lookahead(parser, token.type) and accepts_lookahead(parser, "REGEXP")):
-            # The reference scanner rescans '>' only when consuming an operator.
-            # At a missing operand the diagnostic still covers one greater-than.
-            length = 1 if token.value.startswith(">") else len(token.value)
-            error = self.error(token.lexpos, "expression expected", code=1109, length=length)
-            raise error
-        if (token.type == "OPTIONAL" and not accepts_lookahead(parser, "OPTIONAL")
-                and accepts_lookahead(parser, "MISSING_NEW_ARGS")):
-            error = self.token_error(token, "invalid optional chain directly after a constructor", 1209)
-            raise error
         if previous and previous.type == "IDENTIFIER" and token.type in {"DOT", "OPTIONAL", "LPAREN", "LBRACKET", "PLUS", "MINUS"}:
             self.binding_continuation(parser, previous, token, peek, upcoming)
-        if (previous and previous.type == "NEW" and token.type in {"RELATION", "SHIFT", "SEMICOLON", "COMMA", "RPAREN", "RBRACKET", "RBRACE"}
-                and accepts_lookahead(parser, "REGEXP") and not accepts_lookahead(parser, token.type)):
-            # In a new expression the constructor must be a member expression.
-            # Constructor signatures and methods named new use different yacc states.
-            raise self.token_error(token, "constructor expression expected", 1109)
-        if previous and ((previous.type == "RPAREN" and token.type in {"ARROW", "COLON"})
-                         or (token.type == "ARROW" and previous.type in {"JSX_GT", "JSX_SLASH_GT", "JSX_ADJACENT_END"})
-                         or (token.type == "COLON" and previous.type in {"IDENTIFIER", "PRIVATE_NAME", "THIS", "RESERVED"})):
-            error = self.expression_list_arrow_error(parser, previous, token)
-            if error:
-                raise error
-        if previous and token.type in {"SEMICOLON", "LBRACE", "RBRACE"} and not accepts_lookahead(parser, token.type):
-            kind = self.missing_arrow_kind(parser)
-            if kind:
-                error = self.token_error(token, "expected '=>' after arrow parameters", 1005)
-                raise error
-        if (previous and (self.is_property_name_token(token) or token.type in {"NUMBER", "STRING", "LBRACKET"})
-                and not accepts_lookahead(parser, token.type) and accepts_lookahead(parser, "FN_PARAMS")
-                and accepts_lookahead(parser, "COLON", "REGEXP") and accepts_lookahead(parser, "COMMA", token.type)):
-            # A property name can now start another member. get/set prefixes
-            # have their own terminal and already accept their property key.
-            error = self.token_error(token, "separator expected after object property name", 1005)
-            raise error
-        if (previous and token.type in {"IDENTIFIER", "RESERVED", "NUMBER", "PRIVATE_NAME"}
-                and (previous.type in {"NUMBER", "PRIVATE_NAME"} or (
-                    previous.type in {"STRING", "MODULE_STRING"} and token.type == "PRIVATE_NAME"))):
-            contextual = {"as": "TS_AS", "satisfies": "SATISFIES", "of": "OF", "in": "IN", "instanceof": "INSTANCEOF"}
-            operator = contextual.get(token.value)
-            if operator and accepts_lookahead(parser, operator):
-                if getattr(token, "escaped", False):
-                    raise self.token_error(token, "escape in operator", 1260)
-            elif not accepts_lookahead(parser, token.type) and not accepts_lookahead(parser, "FIELD_TERMINATOR_ERROR"):
-                for boundary, spelling in (("SEMICOLON", ";"), ("FOR_SEMI", ";"), ("COMMA", ",")):
-                    if accepts_lookahead(parser, boundary, token.type):
-                        if boundary == "SEMICOLON" and token.lineno > previous.lineno:
-                            break  # The ordinary ASI pass will terminate this statement.
-                        error = self.token_error(token, "separator expected before the next token", 1005)
-                        raise error
-        if previous and previous.type in {"INCREMENT", "DECREMENT"} and parser.symstack[-1] is previous:
-            scope = getattr(token, "enclosing_scope", None)
-            excluded_name = (scope in _IDENTIFIER_EXCLUDED_SCOPES.get(token.value, ()) or (token.value == "await" and scope == "module" and not self.declaration_file))
-            if excluded_name or token.type in {"PLUS", "MINUS", "NOT", "BIT_NOT", "DELETE", "TYPEOF", "VOID",
-                                               "INCREMENT", "DECREMENT"} or token.value == "<":
-                error = self.token_error(token, "expression expected after prefix update", 1109)
-                raise error
-        if (token.type in {"INCREMENT", "DECREMENT"} and previous
-                and token.lineno == getattr(previous, "end_line", previous.lineno)
-                and not accepts_lookahead(parser, token.type) and not accepts_lookahead(parser, "POST_" + token.type)):
-            for boundary, spelling in (("SEMICOLON", ";"), ("COMMA", ",")):
-                if accepts_lookahead(parser, boundary, token.type):
-                    error = self.token_error(token, "separator expected before update operator", 1005)
-                    raise error
-            if accepts_lookahead(parser, "RPAREN"):
-                raise self.token_error(token, "expected ')' before update operator", 1005)
         if (token.type == "POWER" and previous and not accepts_lookahead(parser, "POWER")
                 and accepts_lookahead(parser, "UNARY_POWER_ERROR")):
             token.type = "UNARY_POWER_ERROR"
@@ -1341,56 +903,19 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 and accepts_lookahead(parser, "REGEXP") and not accepts_lookahead(parser, "ASSIGN")):
             self.recover_expression_before_equals(parser, previous, token, upcoming)
             return
-        if (previous and previous.type in {"EXTENDS", "EXPRESSION_EXTENDS", "ASSIGN"}
-                and (token.value.startswith(">") or token.type in {"COMMA", "ASSIGN"})
-                and not accepts_lookahead(parser, token.type)):
-            error = self.type_parameter_value_error(parser, token)
-            terminator = "TYPE_GT" if token.value.startswith(">") else token.type
-            if error and accepts_lookahead(parser, "IDENTIFIER", terminator):
-                raise error
-        if (previous and previous.type == "TYPE_GT" and token.type in {"RBRACE", "COMMA"}
-                and not accepts_lookahead(parser, token.type) and accepts_lookahead(parser, "FN_PARAMS", "RPAREN")):
-            error = self.token_error(token, "expected '(' after method type parameters", 1005)
-            raise error
         if getattr(token, "recovered_binding", False):
             return
-        if token.type in {"ASSIGN", "COLON", "COMMA", "SEMICOLON", "RBRACE", "RBRACKET", "RPAREN"} and not accepts_lookahead(parser, token.type):
-            error = self.missing_identifier_error(parser, token, previous)
-            if error is not None:
-                raise error
         if previous and previous.type in {"TEMPLATE_HEAD", "TEMPLATE_MIDDLE", "UNTAGGED_TEMPLATE_HEAD", "UNTAGGED_TEMPLATE_MIDDLE"}:
             token.expects_substitution_type = accepts_lookahead(parser, "TYPE_OPERATOR")
-        if hasattr(token, "unterminated_error"):
-            if hasattr(token, "expects_substitution_type"):
-                raise self.missing_substitution(token)
-            if hasattr(token, "invalid_escape") and accepts_lookahead(parser, "UNTAGGED_TEMPLATE_TAIL"):
-                raise token.invalid_escape
-            raise token.unterminated_error
         if self.has_jsdoc_parameters and (self.in_jsdoc_parameter_type(parser) or accepts_lookahead(parser, "DOC_NAMEPATH")):
             peek = self.jsdoc_lookahead(token, peek)
         if previous and previous.type in {"CLASS_STATIC", "CLASS_MODIFIER"} and token.type in {"VAR", "LET", "CONST"}:
             following = peek()
             if following and following.lineno == token.lineno:
                 following.statement_identifier = token
-        if previous and previous.type in {"DOT", "OPTIONAL", "JSX_DOT"} and token.lineno > previous.lineno:
-            # The TS parser diagnoses a missing name at the dot when two names
-            # on the next line could instead start a new statement.
-            receiver = parser.symstack[-2].type
-            if (receiver not in {"IMPORT", "NEW", "namespace_name", "import_type_base"} and self.is_property_name_token(token)
-                    and not (token.type == "JSX_NAME" and "-" in token.value)):
-                following = peek()
-                if following and following.lineno == token.lineno and self.is_property_name_token(following):
-                    raise self.error(previous.lexpos + len(previous.value), "identifier expected after dot (TS1003)", code=1003, length=0)
-        if token.type == "RBRACKET" and previous and previous.type == "LBRACKET":
-            if parser.symstack[-2].type in {"member", "call", "SUPER", "optional_base", "optional_chain", "decorator_optional_base"}:
-                raise self.error(previous.lexpos + 1, "element access requires an argument (TS1011)")
         if (token.type == "LPAREN" and (token.lexpos in self.decisions["arrow"] or hasattr(token, "missing_identifier"))
                 and accepts_lookahead(parser, "ARROW_PARAMS")):
             token.type = "ARROW_PARAMS"
-        if (previous and previous.type in {"PARAM_AT", "AT", "DECL_AT", "DEFAULT_AT", "EXPR_AT"}
-                and token.type in {"AWAIT", "IDENTIFIER", "RESERVED"} and token.value == "await"
-                and previous.decorator_scope in {"module", "async", "async parameters", "async generator", "async generator parameters", "static block"}):
-            raise self.error(token.lexpos, "await as decorator in await context")
         if previous and previous.type == "ASYNC_SINGLE" and token.value in {"await", "yield"}:
             token.type = "IDENTIFIER"
             return
@@ -1409,8 +934,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             next_line = following.lineno if following else self.lexer.lineno
             if following is None or next_line > token.lineno:
                 token.type = "BARE_THROW"
-            elif following.type in {"RBRACE", "RPAREN", "RBRACKET", "COMMA"}:
-                raise self.token_error(following, "expression expected after throw", 1109)
         if token.type == "ASSIGN" and accepts_lookahead(parser, "FIELD_ASSIGN"):
             token.type = "FIELD_ASSIGN"
         if token.type == "STRING" and accepts_lookahead(parser, "MODULE_STRING"):
@@ -1469,21 +992,10 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             if not peek() or peek().type not in {"LBRACE", "LBRACKET"} and not self.binding_identifier(peek()):
                 token.type = "MODIFIED_LET"
                 return
-        if token.value == "defer" and previous and previous.type in {"DECLARE", "DECL_MODIFIER"}:
-            # Declaration lookahead commits to the modifier list before the parser
-            # discovers that defer cannot introduce this declaration.
-            raise self.error(getattr(previous, "end_pos", previous.lexpos + len(previous.value)),
-                             "declaration expected", code=1146, length=0)
         if (token.type in {"IDENTIFIER", "RESERVED", "EXPORT", "IN"}
                 and token.value in {"abstract", "accessor", "async", "declare", "private", "protected", "public",
                                     "readonly", "override", "static", "export", "in", "out"}
-                and accepts_lookahead(parser, "DECL_MODIFIER") and (
-                    self.starts_modified_declaration(token, peek)
-                    or (not accepts_lookahead(parser, "IDENTIFIER") and self.in_decorated_declaration(parser)
-                        and self.member_modifier_follows(token.value, token, peek))
-                )):
-            if getattr(token, "escaped", False):
-                raise self.token_error(token, "escape in declaration modifier", 1260)
+                and accepts_lookahead(parser, "DECL_MODIFIER") and self.is_modifier(token)):
             if token.value == "declare":
                 token.type = "DECLARE"
             elif token.value == "export":
@@ -1495,42 +1007,12 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             else:
                 token.type = "DECL_MODIFIER"
             return
-        if (token.value == "export" and getattr(token, "escaped", False) and accepts_lookahead(parser, "EMPTY_SEMI")
-                and accepts_lookahead(parser, "DECL_MODIFIER")):
-            if accepts_lookahead(parser, "CASE"):
-                raise self.token_error(token, "case or default expected", 1129)
-            if accepts_lookahead(parser, "RBRACE") or accepts_lookahead(parser, "$end"):
-                raise self.token_error(token, "declaration or statement expected", 1128)
-            raise self.token_error(token, "expression expected", 1109)
-        if (token.type == "IDENTIFIER" and token.value in {"accessor", "public", "private", "protected", "static", "readonly"}
-                and accepts_lookahead(parser, "EMPTY_SEMI") and accepts_lookahead(parser, "DECL_MODIFIER")):
-            following = peek()
-            if following and following.lineno == token.lineno:
-                name_follows = self.is_property_name_token(following)
-                if name_follows and (accepts_lookahead(parser, "RBRACE") or accepts_lookahead(parser, "$end")):
-                    if accepts_lookahead(parser, "CASE"):
-                        raise self.token_error(token, "case or default expected", 1129)
-                    raise self.token_error(token, "declaration or statement expected", 1128)
-                if (name_follows and following.value not in {"as", "satisfies", "in", "instanceof"}
-                                                  or following.type in {"STRING", "NUMBER"}):
-                    raise self.token_error(token, "keyword or identifier", 1434)
-        if token.value == "let" and getattr(token, "escaped", False):
-            declaration_only = accepts_lookahead(parser, "MODIFIED_LET") and not accepts_lookahead(parser, "IDENTIFIER")
-            if declaration_only or accepts_lookahead(parser, "FOR_LET"):
-                raise self.token_error(token, "escape in let declaration", 1260)
-            if accepts_lookahead(parser, "BARE_THROW"):
-                following = peek()
-                binding = following and (following.type in {"LBRACE", "LBRACKET"} or self.binding_identifier(following))
-                if binding:
-                    raise self.token_error(token, "escape in let declaration", 1260)
         if token.type == "LET" and accepts_lookahead(parser, "FOR_LET"):
             token.type = "FOR_LET"
             return
         if (token.type == "IDENTIFIER" and token.value == "of" and previous
                 and previous.type in {"VAR", "CONST", "FOR_LET", "USING"} and accepts_lookahead(parser, "OF")
                 and self.can_follow_declaration_of(token, peek)):
-            if token.escaped:
-                raise self.token_error(token, "escape in for-of keyword", 1260)
             token.type = "OF"
             return
         # A reserved keyword can start the module expression without an import
@@ -1573,30 +1055,18 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                     return
         if (token.type in {"AWAIT", "RESERVED", "IDENTIFIER"} and token.value == "await" and previous and previous.type == "FOR"
                 and accepts_lookahead(parser, "AWAIT")):
-            if getattr(token, "escaped", False):
-                raise self.token_error(token, "escape in for-await keyword", 1260)
             token.type = "AWAIT"
             return
         if token.value == "await" and token.type in {"AWAIT", "IDENTIFIER", "RESERVED"} and accepts_lookahead(parser, "AWAIT_USING"):
-            using = peek()
-            if using and using.value == "using" and self.resource_binding_follows(using, peek(2)):
-                if getattr(token, "escaped", False):
-                    raise self.token_error(token, "escape in await using declaration", 1260)
+            if self.is_declaration(token):
                 token.type = "AWAIT_USING"
                 return
         if token.type == "IDENTIFIER" and token.value == "using" and accepts_lookahead(parser, "USING"):
-            binding = peek()
-            decorated = not accepts_lookahead(parser, "IDENTIFIER") and self.in_decorated_declaration(parser)
-            if decorated or self.resource_binding_follows(token, binding):
-                if (decorated or binding.value != "of" or (previous and previous.type == "AWAIT_USING") or not accepts_lookahead(parser, "FOR_SEMI")
-                        or (peek(2) and peek(2).type in {"ASSIGN", "COLON", "SEMICOLON"})):
-                    if token.escaped:
-                        raise self.token_error(token, "escape in using declaration", 1260)
-                    token.type = "USING"
-                    return
+            if self.is_declaration(token) or previous and previous.type == "AWAIT_USING":
+                token.type = "USING"
+                return
         if (token.type in {"IDENTIFIER", "RESERVED"} and token.value == "interface"
-                and not getattr(token, "escaped", False) and accepts_lookahead(parser, "DEFAULT_INTERFACE")):
-            self.require_type_declaration_name(token, peek())
+                and self.is_declaration(token) and accepts_lookahead(parser, "DEFAULT_INTERFACE")):
             token.type = "DEFAULT_INTERFACE"
             return
         if token.type == "EXTENDS" and accepts_lookahead(parser, "INFER_EXTENDS"):
@@ -1608,8 +1078,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             return
         if (token.type == "EXTENDS" and accepts_lookahead(parser, "EXPRESSION_EXTENDS")
                 and self.expression_constraint_follows(token.enclosing_scope, peek)):
-            if peek().value == "yield":
-                raise self.error(peek().lexpos, "expected unary expression in type parameter constraint")
             token.type = "EXPRESSION_EXTENDS"
             return
         if token.type == "EXTENDS" and same_line and accepts_lookahead(parser, "CONDITIONAL_EXTENDS"):
@@ -1617,8 +1085,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             return
         if token.type == "IDENTIFIER" and token.value == "intrinsic" and accepts_lookahead(parser, "INTRINSIC_ALIAS"):
             if not peek() or peek().type != "DOT":
-                if token.escaped:
-                    raise self.token_error(token, "escaped intrinsic keyword", 1260)
                 token.type = "INTRINSIC_ALIAS"
                 return
         if (token.type in {"IDENTIFIER", "LET", "RESERVED", "AWAIT", "YIELD", "BARE_YIELD", "PRIVATE_NAME"}
@@ -1632,15 +1098,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             self.check_class_decorator_prefix(parser, token, previous)
             token.decorator_scope = self.declaration_decorator_scope(parser.symstack, len(parser.symstack)-1, token.enclosing_scope)
             if accepts_lookahead(parser, "PARAM_AT"):
-                if previous and previous.type == "PARAM_MODIFIER":
-                    seen_decorator = False
-                    for symbol in reversed(parser.symstack):
-                        if symbol.type == "parameter_decorator":
-                            seen_decorator = True
-                        elif symbol.type != "PARAM_MODIFIER":
-                            break
-                        elif seen_decorator:
-                            raise self.token_error(token, "identifier expected after parameter modifiers", 1003)
                 # "yield" has the meaning that it has in the parameters, and "await" the one around them.
                 generator = token.enclosing_scope in {"generator", "generator parameters", "async generator", "async generator parameters"}
                 token.decorator_scope = (("async generator" if generator else "async") if token.lexpos in self.decisions["await"]
@@ -1650,33 +1107,25 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 token.type = "DEFAULT_AT"
             elif accepts_lookahead(parser, "DECL_AT"):
                 token.type = "DECL_AT"
-            elif not accepts_lookahead(parser, "AT") and accepts_lookahead(parser, "EXPR_AT"):
+            elif not (previous and previous.type == "RETURN_STMT" and not same_line) and not accepts_lookahead(parser, "AT") and accepts_lookahead(parser, "EXPR_AT"):
                 token.type = "EXPR_AT"
         if (token.type != "PRIVATE_NAME" and token.value in _PARAMETER_MODIFIERS | {"const"}
                 and accepts_lookahead(parser, "TYPE_PARAM_MODIFIER")
                 and self.type_parameter_modifier(parser, token, previous, peek)):
-            if getattr(token, "escaped", False):
-                raise self.error(token.lexpos, "escaped type parameter modifier")
             token.type = "TYPE_PARAM_MODIFIER"
             return
         if (token.type in {"EXPORT", "DEFAULT", "RESERVED"} and token.value in {"export", "default"}
                 and accepts_lookahead(parser, "OBJECT_DECORATED_MODIFIER")
                 and peek() and peek().type == "AT"):
-            if getattr(token, "escaped", False):
-                raise self.error(token.lexpos, "escaped object member modifier")
             token.type = "OBJECT_DECORATED_MODIFIER"
             return
         if (token.type in {"IDENTIFIER", "ASYNC_HEAD"} and token.value == "async" and accepts_lookahead(parser, "OBJECT_ASYNC")
-                and self.member_modifier_follows("async", token, peek)):
-            if getattr(token, "escaped", False):
-                raise self.error(token.lexpos, "escaped object member modifier")
+                and self.is_modifier(token)):
             token.type = "OBJECT_ASYNC"
             return
         if token.type in {"IDENTIFIER", "RESERVED", "CLASS_STATIC"} and token.value == "static" and accepts_lookahead(parser, "TS_STATIC_BLOCK"):
             following = peek()
             if following and following.type == "LBRACE":
-                if getattr(token, "escaped", False):
-                    raise self.token_error(token, "escape in static block keyword", 1260)
                 token.type = "TS_STATIC_BLOCK"
                 return
         if token.type in {"IDENTIFIER", "RESERVED", "CLASS_STATIC", "CLASS_ACCESSOR"} and token.value in {"static", "get", "set"}:
@@ -1690,64 +1139,41 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                     token.type = "IDENTIFIER"
                     return
                 if name_follows or static_prefix:
-                    if getattr(token, "escaped", False):
-                        raise self.token_error(token, "escape in class member keyword", 1260)
                     token.type = modifier
                     return
                 if token.type == modifier:
                     token.type = "IDENTIFIER"
-        if (getattr(token, "escaped", False) and token.value in _PARAMETER_MODIFIERS - {"static", "default", "export"}
-                and accepts_lookahead(parser, "CLASS_MODIFIER")):
-            following = peek()
-            required = (following and following.type == "LBRACE" and following.lineno == token.lineno
-                        and token.value in _PARAMETER_PROPERTY_MODIFIERS | {"accessor"})
-            if required or self.member_modifier_follows(token.value, token, peek, class_member=True):
-                raise self.token_error(token, "escape in class member modifier", 1260)
         if token.type in {"IDENTIFIER", "RESERVED", "CONST", "IN", "EXPORT", "DEFAULT", "ASYNC_HEAD"}:
             if self.type_member_modifier(parser, token, peek):
-                if getattr(token, "escaped", False):
-                    raise self.error(token.lexpos, "escaped type member modifier")
                 token.type = "TYPE_MEMBER_MODIFIER"
                 return
             if token.value in _PARAMETER_MODIFIERS | {"const"} and token.value != "async":
-                if accepts_lookahead(parser, "OBJECT_MODIFIER") and self.member_modifier_follows(token.value, token, peek):
-                    if getattr(token, "escaped", False):
-                        raise self.error(token.lexpos, "escaped object member modifier")
+                if accepts_lookahead(parser, "OBJECT_MODIFIER") and self.is_modifier(token):
                     token.type = "OBJECT_MODIFIER"
                     return
                 if (token.value in {"export", "default", "const", "in", "out"}
                         and accepts_lookahead(parser, "CLASS_MODIFIER")
-                        and self.member_modifier_follows(token.value, token, peek, class_member=True)):
-                    if getattr(token, "escaped", False):
-                        raise self.token_error(token, "escaped class member modifier", 1260)
+                        and self.is_modifier(token)):
                     token.type = "CLASS_MODIFIER"
                     return
             if token.value in _PARAMETER_MODIFIERS and accepts_lookahead(parser, "PARAM_MODIFIER"):
-                if self.parameter_modifier_before(token, peek):
+                if self.is_modifier(token):
                     token.type = "PARAM_MODIFIER"
                     return
         if token.type in {"IDENTIFIER", "RESERVED"}:
             if token.value == "defer":
                 following = peek()
-                if (accepts_lookahead(parser, "DEFER_IMPORT") and following and
-                        following.type not in {"COMMA", "ASSIGN"} and
-                        not (following.value == "from" and peek(2) and peek(2).type == "STRING")):
-                    has_clause = (following.type in {"IDENTIFIER", "LET", "LBRACE", "MULTIPLY"}
+                if accepts_lookahead(parser, "DEFER_IMPORT") and following and self.is_modifier(token):
+                    has_clause = (following.type in {"IDENTIFIER", "LET", "LBRACE", "MULTIPLY"} and following.value != ""
                                   or following.value in STRICT_IDENTIFIERS or following.value == "await")
                     token.type = "DEFER_IMPORT" if has_clause else "SOURCE_DEFER"
                     return
             if token.value == "type" and accepts_lookahead(parser, "SPEC_TYPE"):
-                following = peek()
-                if following and following.type not in {"COMMA", "RBRACE"}:
-                    if following.value != "as" or (peek(2) and (peek(2).type in {"COMMA", "RBRACE"} or
-                            (peek(2).value == "as" and peek(3) and peek(3).type not in {"COMMA", "RBRACE"}))):
-                        token.type = "SPEC_TYPE"
-                        return
+                if self.is_modifier(token):
+                    token.type = "SPEC_TYPE"
+                    return
             if token.value == "type" and accepts_lookahead(parser, "TYPE_IMPORT"):
-                following = peek()
-                if following and (following.type in {"MULTIPLY", "LBRACE"} or
-                                  (following.type == "IDENTIFIER" and (following.value != "from" or
-                                   (peek(2) and peek(2).type != "STRING")))):
+                if self.is_modifier(token):
                     token.type = "TYPE_IMPORT"
                     return
         if token.type in {"FUNCTION", "RESERVED"} and token.value == "function" and accepts_lookahead(parser, "DOC_FUNCTION_NAME"):
@@ -1757,25 +1183,12 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             if token.value == "this" and accepts_lookahead(parser, "PARAM_AT") and accepts_lookahead(parser, "THIS"):
                 token.type = "THIS"
                 return
-            if accepts_lookahead(parser, "TYPE_OPERATOR"):
-                if token.value in {"true", "false", "null", "this", "void", "typeof", "new", "import",
-                                   "readonly", "keyof", "unique", "infer"}:
-                    raise self.token_error(token, "escape in type keyword", 1260)
-                if token.value == "asserts":
-                    following = peek()
-                    if following and following.lineno == token.lineno and (
-                            following.type in {"IDENTIFIER", "RESERVED", "LET"} or following.value in self.keywords):
-                        raise self.token_error(token, "escape in asserts keyword", 1260)
-                if token.value == "abstract" and peek() and peek().value == "new":
-                    raise self.token_error(token, "escape in abstract keyword", 1260)
-            if previous and previous.type == "TYPEOF" and token.value == "import" and accepts_lookahead(parser, "TYPE_NAME"):
-                raise self.token_error(token, "escape in import type", 1260)
-        if token.type in {"IDENTIFIER", "RESERVED"} and (not getattr(token, "escaped", False) or token.lexpos in self.decisions["global"]):
+        if token.type in {"IDENTIFIER", "RESERVED"} and (not getattr(token, "escaped", False) or self.is_declaration(token)):
             keywords = {"type": "TYPE_ALIAS", "declare": "DECLARE", "interface": "INTERFACE",
                         "namespace": "NS", "module": "TS_MODULE", "global": "GLOBAL", "enum": "TS_ENUM", "implements": "IMPLEMENTS"}
             candidate = keywords.get(token.value)
             if token.value == "abstract" and accepts_lookahead(parser, "ABSTRACT"):
-                if peek() and peek().lineno == token.lineno and peek().type in {"CLASS", "NEW"}:
+                if peek() and (peek().type == "NEW" or peek().type == "CLASS" and self.is_modifier(token)):
                     token.type = "ABSTRACT"
                     return
             if token.value == "defer":
@@ -1787,14 +1200,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 if following and following.type in {"LBRACE", "MULTIPLY"}:
                     token.type = "EXPORT_TYPE"
                     return
-                if previous and previous.type == "EXPORT" and following and (
-                        following.value == "as" or following.type in {"ASSIGN", "DEFAULT", "AT"}):
-                    if following.value == "as" or following.type == "ASSIGN":
-                        raise self.token_error(following, "expected '{' in type-only export", 1005)
-                    if following.lineno != token.lineno:
-                        raise self.token_error(following, "line break after exported type", 1142)
-                    raise self.token_error(following, "identifier expected after exported type",
-                                           1359 if following.type == "DEFAULT" else 1003)
             if token.value == "is" and accepts_lookahead(parser, "ASSERT_IS"):
                 token.type = "ASSERT_IS"
                 return
@@ -1802,12 +1207,11 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 token.type = "IS"
                 return
             if token.value == "asserts" and accepts_lookahead(parser, "ASSERTS"):
-                if peek() and peek().lineno == token.lineno and peek().type in {"IDENTIFIER", "THIS"} and not (
-                        peek().value == "is" and accepts_lookahead(parser, "IDENTIFIER", "IS")):
+                if token.lexpos in self.decisions["asserts"]:
                     token.type = "ASSERTS"
                     return
             if token.value == "readonly" and accepts_lookahead(parser, "MAPPED_READONLY"):
-                if peek() and peek().type == "LBRACKET" and peek(2) and peek(2).type in {"IDENTIFIER", "LET"} and peek(3) and peek(3).type == "IN":
+                if peek() and peek().type == "LBRACKET" and (peek().lexpos in self.decisions["map"] or hasattr(peek(), "missing_identifier")):
                     token.type = "MAPPED_READONLY"
                     return
             if token.value in {"keyof", "unique", "readonly", "infer"}:
@@ -1848,43 +1252,9 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                       not following or following.type not in {"DOT", "COMMA", "RPAREN", "SEMICOLON"}):
                     token.type = candidate
             elif candidate and accepts_lookahead(parser, candidate):
-                following = peek()
-                name_follows = following and (following.type in {"IDENTIFIER", "LET"} or
-                                              following.value in STRICT_IDENTIFIERS or following.value == "await")
-                if candidate in {"TYPE_ALIAS", "INTERFACE"} and (
-                        (candidate == "TYPE_ALIAS" and previous and previous.type == "DECLARE")
-                        or (not accepts_lookahead(parser, "EMPTY_SEMI") and self.in_decorated_declaration(parser))):
-                    self.require_type_declaration_name(token, following)
+                if self.is_modifier(token) if candidate == "DECLARE" else self.is_declaration(token):
                     token.type = candidate
                     return
-                if candidate == "TS_ENUM" and name_follows:
-                    token.type = candidate
-                elif candidate == "GLOBAL" and (token.lexpos in self.decisions["global"] or self.global_declaration_follows(following)):
-                    token.type = candidate
-                elif following and following.lineno == token.lineno:
-                    if candidate in {"TYPE_ALIAS", "INTERFACE"}:
-                        scope = getattr(token, "enclosing_scope", None)
-                        if self.type_declaration_name(token, following, scope):
-                            token.type = candidate
-                        elif (previous and previous.type == "EXPORT") or following.value in {"await", "yield"}:
-                            if previous and previous.type == "EXPORT":
-                                error = self.token_error(previous, "declaration or statement expected", 1128)
-                            else:
-                                code = 2457 if candidate == "TYPE_ALIAS" else 2427
-                                error = self.token_error(following, f"invalid {token.value} name", code)
-                            self.recover_type_declaration_name(following, error)
-                            token.type = candidate
-                    elif candidate == "NS" and name_follows:
-                        token.type = candidate
-                    elif candidate == "TS_MODULE" and (name_follows or following.type == "STRING"):
-                        token.type = candidate
-                    elif candidate == "DECLARE" and following.value in {"using", "await"}:
-                        using = following if following.value == "using" else peek(2)
-                        binding = peek(2 if following.value == "using" else 3)
-                        if using and using.value == "using" and self.resource_binding_follows(using, binding):
-                            token.type = candidate
-                    elif candidate == "DECLARE" and self.starts_modified_declaration(token, peek):
-                        token.type = candidate
         if token.value in {"await", "yield"} and token.type in {"IDENTIFIER", "RESERVED"}:
             operator = token.value.upper()
             if accepts_lookahead(parser, operator):
@@ -1918,8 +1288,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         elif token.type == "QUESTION" and accepts_lookahead(parser, "OPTIONAL_PARAM"):
             following = peek()
             if following and following.type in {"COLON", "COMMA", "RPAREN", "ASSIGN"}:
-                if previous.type == "PRIVATE_NAME":
-                    raise self.token_error(following, "expression expected in conditional", 1109)
                 token.type = "OPTIONAL_PARAM"
         elif token.type == "QUESTION" and accepts_lookahead(parser, "TUPLE_OPTIONAL"):
             if peek() and peek().type == "COLON":
@@ -1927,31 +1295,12 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         elif token.type == "LPAREN" and accepts_lookahead(parser, "SIG_PARAMS"):
             if token.lexpos in self.decisions["signature"] or hasattr(token, "missing_identifier"):
                 token.type = "SIG_PARAMS"
-        elif (token.type == "LBRACKET" and accepts_lookahead(parser, "MAP_OPEN") and peek()
-              and peek().type in {"IDENTIFIER", "LET"} and peek(2) and peek(2).type == "IN"):
+        elif (token.type == "LBRACKET" and (token.lexpos in self.decisions["map"] or hasattr(token, "missing_identifier"))
+              and accepts_lookahead(parser, "MAP_OPEN")):
             token.type = "MAP_OPEN"
         elif token.type == "LBRACKET" and accepts_lookahead(parser, "TS_INDEX_OPEN"):
-            first = peek()
-            if first and first.type in {"ELLIPSIS", "RBRACKET"}:
+            if token.lexpos in self.decisions["index"] or hasattr(token, "missing_identifier"):
                 token.type = "TS_INDEX_OPEN"
-            elif first and peek(2):
-                second = peek(2)
-                modifier = first.value in _PARAMETER_MODIFIERS or first.value == "const"
-                # Index lookahead uses isIdentifier, which respects the
-                # surrounding await/yield context even though a binding may
-                # otherwise carry either spelling.
-                scope = token.enclosing_scope
-                if first.value in _IDENTIFIER_EXCLUDED_SCOPES or second.value in _IDENTIFIER_EXCLUDED_SCOPES:
-                    for symbol in reversed(parser.symstack):
-                        if symbol.type == "TS_OBJECT":
-                            scope = "ordinary"  # parseType clears await and yield contexts.
-                            break
-                        if symbol.type == "LBRACE":  # class or interface body
-                            break
-                if modifier or self.arrow_head_identifier(first, scope):
-                    if (second.type in {"COLON", "COMMA"} or (modifier and self.arrow_head_identifier(second, scope))
-                            or (second.type == "QUESTION" and peek(3) and peek(3).type in {"COLON", "COMMA", "RBRACKET"})):
-                        token.type = "TS_INDEX_OPEN"
         elif token.type == "LBRACE" and accepts_lookahead(parser, "TS_OBJECT"):
             token.type = "TS_OBJECT"
         elif token.type == "LBRACKET" and same_line and accepts_lookahead(parser, "TYPE_INDEX"):
@@ -1966,7 +1315,8 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 token.type = "PARAM_LT"
             elif accepts_lookahead(parser, "CALL_TYPE_LT") and token.lexpos in self.decisions["type arguments"]:
                 token.type = "CALL_TYPE_LT"
-            elif (same_line or token.lexpos in self.decisions["type arguments"]) and accepts_lookahead(parser, "TYPE_LT"):
+            elif ((same_line or token.lexpos in self.decisions["base arguments"] or token.lexpos in self.decisions["type arguments"])
+                  and accepts_lookahead(parser, "TYPE_LT")):
                 if self.reference_arguments_start_here(parser, previous, token):
                     token.type = "TYPE_LT"
             if token.type == "CALL_TYPE_LT" or (token.type == "TYPE_LT" and previous and previous.type == "OPTIONAL"):
@@ -2018,9 +1368,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                             and not (token.type == "AWAIT" and (self.in_await_context or "STATIC_OPEN" in stack_before_shift(parser, "IDENTIFIER")))
                             and not (getattr(token, "await_expression", False) and
                                      (token.type == "AWAIT" or accepts_lookahead(parser, "OBJECT_ASYNC"))))
-            if (getattr(token, "in_yield_context", False) and not accepts_lookahead(parser, token.type)
-                    and accepts_lookahead(parser, "REGEXP") and not accepts_lookahead(parser, "TYPE_OPERATOR")):
-                raise self.token_error(token, "expression expected", 1109)
             if ((ambient_name or not accepts_lookahead(parser, token.type))
                     and accepts_lookahead(parser, "IDENTIFIER")):
                 token.type = "IDENTIFIER"
@@ -2814,56 +2161,8 @@ class TsxGrammar(JsxRules, TypeScriptGrammar):
             return
         if hasattr(token, "jsx_name_mode") and not accepts_lookahead(parser, token.type):
             self.recover_jsx_name_punctuation(parser, token, previous, upcoming)
-        if (previous and previous.type in {"JSX_DOT", "JSX_COLON"} and token.type in {"JSX_GT", "JSX_SLASH_GT"}
-                and not accepts_lookahead(parser, token.type)):
-            # The ordinary scanner reads the slash before the closing angle.
-            error = self.error(token.lexpos, "identifier expected in JSX name", code=1003, length=1)
-            raise error
-        if hasattr(token, "jsx_escape_error"):
-            error = token.jsx_escape_error
-            dash = token.value.find("-") if previous.type in {"JSX_DOT", "JSX_EQUALS"} else -1
-            if dash < 0 or error.offset <= token.lexpos + dash:
-                # JSX child scanning can rescan a binary marker as text and
-                # reach the parent's closing tag. At source level the scanner
-                # consumes the remainder of the file.
-                raise error
-        if previous and previous.type == "JSX_EQUALS" and token.type == "JSX_NAME":
-            # The initial attribute-value scan reads an ordinary identifier.
-            # JSX rescanning of its hyphenated suffix occurs only afterwards.
-            length = len(token.value.partition("-")[0])
-            error = self.error(token.lexpos, "JSX attribute value expected", code=1145, length=length)
-            raise error
-        if token.type == "JSX_NAME" and "\\" in token.value and accepts_lookahead(parser, "JSX_NAME"):
-            # A member after a dot uses ordinary IdentifierName scanning.
-            spelling = token.value.partition("-")[0] if previous.type == "JSX_DOT" else token.value
-            if "\\" in spelling:
-                error = self.error(token.lexpos, "Unicode escape in JSX name", code=17021, length=len(spelling))
-                raise error
-        if token.type == "JSX_NAME" and previous.type == "JSX_DOT" and "-" in token.value:
-            # A dotted JSX member uses the ordinary identifier scanner. The
-            # remaining dash starts a minus, decrement or assignment token.
-            offset = token.lexpos + token.value.index("-")
-            width = 2 if self.source.startswith(("--", "-="), offset) else 1
-            closing = parser.symstack[-3].type == "JSX_CLOSE_LT"
-            error = self.error(offset, "hyphen in JSX member name", code=1005 if closing else 1003, length=width)
-            raise error
-        if (previous and previous.type == "JSX_EXPR_OPEN" and token.type != "ELLIPSIS"
-                and accepts_lookahead(parser, "ELLIPSIS") and not accepts_lookahead(parser, "REGEXP")):
-            # A brace in an opening tag starts a spread attribute. The reference
-            # parser continues with its expression even when the dots are missing.
-            error = self.token_error(token, "expected '...' in JSX spread attribute", 1005)
-            raise error
         if token.type == "JSX_EOF":
             self.check_jsx_eof(parser, token, previous)
-        if previous and previous.type == "JSX_CLOSE_LT":
-            expects_name = accepts_lookahead(parser, "JSX_NAME")
-            if expects_name and (token.type == "JSX_GT" or token.value.startswith("*")):
-                raise self.token_error(token, "identifier expected in JSX closing tag", 1003)
-            if not expects_name and (token.type == "JSX_NAME" or token.value.startswith("*")):
-                # The fragment parser sees an ordinary identifier before JSX
-                # name rescanning can include a hyphenated suffix.
-                length = len(token.value.partition("-")[0])
-                raise self.error(token.lexpos, "expected JSX fragment closing tag", code=17015, length=length)
         if (token.type == "RELATION" and token.value == "<" and previous and previous.type in {"JSX_GT", "JSX_SLASH_GT"}
                 and accepts_lookahead(parser, "JSX_AFTER_LT")):
             # Only an update expression can be the direct left operand of **.
@@ -2921,14 +2220,14 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def from_path(cls, path: Path):
         return cls(path)
 
-    def configure_grammar(self, grammar, *, strict_module=False, start=(0, 1), await_context=False, absent=None, ignored=(), decisions=NO_DECISIONS):
+    def configure_grammar(self, grammar, *, strict_module=False, start=(0, 1), await_context=False, absent=None, decisions=NO_DECISIONS):
         super().configure_grammar(grammar)
         self.grammar = grammar
         grammar.lexer.lexpos, grammar.lexer.lineno = start
         # Statements that the compiler parses again, all of them in the await context.
         grammar.in_await_context = await_context
         grammar.track_import_arguments = any(grammar.source.find(part, start[0]) >= 0 for part in ("import", "\\"))
-        grammar.absent, grammar.ignored = absent, ignored
+        grammar.absent = absent
         grammar.strict_module = grammar.strict_module or strict_module
         grammar.import_module = self.syntax_options.effective_module()
         if self.syntax_options.verbatim_module_syntax and grammar.import_module == "commonjs":
@@ -3033,13 +2332,10 @@ class TypeScriptPipeline(JavaScriptPipeline):
         breaks = [match.end() for match in await_reparse.LINE_BREAK.finditer(source)]
         rows, segments, decisions = readings.rows, [], (readings.first.decided(), readings.again.decided())
 
-        def add(goal, start, end, again=False, **gaps):
+        def add(goal, start, end, again=False, absent=None):
             tokens = []
             tree = self._parse_statements(source[:end], tokens, goal, start=(start, bisect_right(breaks, start) + 1), await_context=again, strict_module=True,
-                                          decisions=decisions[again], **gaps)
-            if gaps.get("ignored"):
-                tokens.extend(await_reparse.skipped_tokens(source, gaps["ignored"]))
-                tokens.sort(key=lambda token: token["offset"])
+                                          decisions=decisions[again], absent=absent)
             segments.append(await_reparse.Segment(start, end, tree["body"], tokens, self.last_comments))
 
         for kind, first, last in parts:
@@ -3056,12 +2352,12 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 else:
                     first = after
                 for index in range(first, min(after + 1, last)):
-                    absent, ignored = readings.gaps.get(index, ((), ()))
+                    absent = readings.gaps.get(index, ())
                     try:
-                        add("script", rows[index].pos, rows[index].end, absent=absent, ignored=ignored)
+                        add("script", rows[index].pos, rows[index].end, absent=absent)
                     except SourceSyntaxError:
                         # An operand on the same line makes "await" an operator even here.
-                        add("module", rows[index].pos, rows[index].end, absent=absent, ignored=ignored)
+                        add("module", rows[index].pos, rows[index].end, absent=absent)
                     first = index + 1
         body, tokens, self.last_comments, self.repeated_comments = await_reparse.join(source, segments, readings.skipped)
         return body, tokens
@@ -3072,6 +2368,8 @@ class TypeScriptPipeline(JavaScriptPipeline):
         if diagnostic is not None:
             raise self._placed(source, *diagnostic)
         module = readings.is_module()
+        # The compiler does not report a missing semicolon behind "declare".
+        absent = [part for index in sorted(readings.gaps) for part in readings.gaps[index]] or None
         if len(parts) > 1 or parts[0][0] == "again":
             body, tokens = self._parse_parts(source, parts, readings)
             if collected is not None:
@@ -3079,10 +2377,10 @@ class TypeScriptPipeline(JavaScriptPipeline):
             forced = self.syntax_options.forces_module(self.path, self.declaration_file)
             result = {"type": "Program", "sourceType": "module" if forced or self.is_external_module({"body": body}, source) else "script", "body": body}
         elif module and "await" in source:
-            result = self._parse_goal(source, collected, "script", strict_module=True, decisions=readings.first.decided())
+            result = self._parse_goal(source, collected, "script", strict_module=True, decisions=readings.first.decided(), absent=absent)
             result["sourceType"] = "module"
         else:
-            result = self._parse_goal(source, collected, "module" if module else "script", decisions=readings.first.decided())
+            result = self._parse_goal(source, collected, "module" if module else "script", decisions=readings.first.decided(), absent=absent)
         result.update(scriptKind=self.script_kind, declarationFile=self.declaration_file)
         directives = references(source)
         if directives:

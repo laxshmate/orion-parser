@@ -267,7 +267,7 @@ class TypeRules:
         modifier = p[len(p) - 1]
         info["modifiers"].append(modifier)
         if modifier in {"public", "protected", "private"}:
-            info["accessibility"] = modifier
+            info.setdefault("accessibility", modifier)
         else:
             info[modifier] = True
         p[0] = info
@@ -407,6 +407,8 @@ class TypeRules:
         "ts_param : TYPE_PARAM_MODIFIER ts_param"
         p[0] = p[2]
         p[0].setdefault("modifiers", []).insert(0, p[1])
+        if self.track_spans:
+            p[0]["$start"] = p.lexpos(1)
         if p[1] in {"in", "out", "const"}:
             p[0][p[1]] = True
         if self.restrict_angles:

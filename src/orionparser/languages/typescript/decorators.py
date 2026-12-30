@@ -120,6 +120,8 @@ class DecoratorRules:
            ts_parameter : parameter_decorator ts_parameter"""
         p[0] = p[2]
         p[1]["modifierIndex"] = 0
+        if p.slice[0].type == "ts_parameter":
+            self.keep_parameter_start(p[2])
         p[0].setdefault("decorators", []).insert(0, p[1])
 
     def p_decorated_expression(self, p):
