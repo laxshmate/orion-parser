@@ -1,0 +1,8 @@
+Checker TS-D7 (対象 78800482 / コード 83fa9a43)。まず: . ./env.sh
+古い版の木を作り直す: for p in O:744733c1 D2:ea6c63fc D3:2604fdd4 N:30722540 M5:6b39be9f D6:ea8bec67; do mkdir -p trees/${p%%:*}; git -C /home/user/wt/cktsd7 archive ${p##*:} src tools/conformance | tar x -C trees/${p%%:*}; done
+fuzz.py 群 種 件数 = 入力を作り正解役と比べる(再開可。res/群-種.bad.jsonl に一致しなかった全入力) / chain.sh 件数 "群 種"...
+gens.py(A B C D J E F X) gens2.py(G H I K M N O Q) gens3.py(W V L R T Y AW、OLD0/OLD1 = 古い 387,935 例) = 生成器
+old.py FILE.bad.jsonl = 古い 6 版で流す(REG 行 = 古い版のどれかが一致) → old/m*.old / regs.py = 分類 / show.py = 一致しない入力の一覧
+one.py FILE [版,版] = 1 例を各版で(t2.txt t3.txt t4.txt t7.txt = 見つけた形、t6.txt = 前回の指摘) / prev.py = 前回の手書き例
+perf.py 版 出力 / perf.*.txt pcmp.py = 性能、real.py 木 = src/compiler の大きいファイル、chain.py ex.py expo.py = 入れ子、rec.py = RecursionError、p9.py = 前回の (9)
+jsgen.py js.cjs jsrun.py = JS の ASI と代入(acorn、V8) / mut7.sh mut7.log = 壊した実装 / legacy.py = 既定の木の形 / hmin.py = TypeScript が終わらない入力

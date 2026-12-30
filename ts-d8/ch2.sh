@@ -1,0 +1,1 @@
+cd /home/user/tsd8-work; bash bg1.sh s3 L n1 30000 R n1 60000 Y n1 40000 H n1 40000 AW n1 60000 B n1 10000 D n1 10000 J n1 10000 X n1 10000 I n1 10000 K n1 10000 M n1 10000 N n1 10000

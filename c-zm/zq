@@ -1,0 +1,2 @@
+#!/bin/bash
+. /home/user/wt/zm/tools/cloud/env.sh /home/user/wt/zm; cd /home/user/a9zl/mp10; exec python "$@"
