@@ -4502,3 +4502,21 @@ Checker 7 の報告(`docs/handoff/2026-12-27-checker7-report.md`)の差し戻し
   - ext_vector_type と複素数の演算、`_Atomic( )` の型(型名の中では、型名の型と一緒に作る)、`_Alignas( )` だけの指定子の後のメンバ(`struct { _Alignas(8) 5; }` はそのトークンの位置)、`__builtin_strlen(0)` などの空ポインタ(属性・定数式の誤りの位置は式の始まり)。
 
 **実装**: `c_decls.py` の `with_built`・`with_inner`・`made_with`・`after_bodies`・`bound_errors`、`c_builder.py` の `bounds`・`inner_errors`・`complete_named_array`、`c_types.py` の `check_comma_operands`、`pipeline.py` の `declarators_in_progress`・`open_parameters`・`parameter_begun`、`source_map.py` の `_past_error`・`_declarator_open`・`_in_parentheses_after`、`c_constant.py` の `evaluate`(値を求める間は、宣言子の処理ではない)。
+
+**実測**。この節の最後の版(コミット `bb789c2f`)では、**全件の測定を終えていない**(途中で止めた)。測ったものと、測っていないものを分けて書く。
+
+| 測ったもの | 版 | 結果 |
+|---|---|---|
+| 最小例 `fail.txt` 64 判定・`ck6.txt` 146 判定(3 ターゲット) | `bb789c2f` | 全部一致 |
+| tp0286・tp1673(12 判定)、§12.22.24 の残りの 5 形ほか 6 本(3 ターゲット × 2 モード) | `bb789c2f` | 全部一致 |
+| Checker 3・4 の攻撃のうち、x86-64 の kd・kc・ii・kr と Checker 3(3 ターゲット) | `bb789c2f` | 「前に一致していて今は合わない」0 |
+| Checker 3・4 の攻撃のうち、x86-64 の全部と ARM の kd・kr・kc | `47cac31f` | 同 0 |
+| Checker 5・6・7 の 37 組、x86-64(120,996 判定) | `8727f300` | 一致 118,913。退行 4 判定(2 本。後で直し、合わなかった入力 595 本で測り直して退行 0)、新しい誤拒否・内部エラー・時間切れ 0 |
+| 同、ARM(120,996 判定) | `1a063d06` | 一致 118,894。退行・新しい誤拒否・内部エラー・時間切れ 0 |
+| 同、AArch64(120,996 判定) | `3945ea4b` | 一致 118,911。同 0 |
+| テスト `test_c_audit9_zm.py`(420 例、3 ターゲット × 2 モード)・`_zl.py`・`_zk.py` | `bb789c2f` | 24 件とも合格 |
+
+- **`bb789c2f` で測っていないもの**: 37 組 × 3 ターゲットの全件、攻撃の残り(x86-64 の tp・tg・ve、ARM と AArch64 の Checker 4)、153 組の再測定、表の検査(cases・pedantic・データフロー・target_builtins・graph・cache・audit159・tgt。`w9zm_*` 1,932 本を足した pedantic も)、ほかの `test_c*.py`。
+- **新しい種の入力では 0 にならない**。Checker の生成器を新しい種で回すと、7,500 本(約 15,000 判定)ごとに、古い 4 つの版のどれかに対する退行が 0〜6 判定(0〜3 本)見つかり、直しても同じ割合で別の形が出る。最後の 10 回は 3・3・5・4・3・2・2・5・1・2 判定。`bb789c2f` の回(7,489 本、14,978 判定)は一致 14,764、退行 2 判定(1 本)、誤拒否 4(どれも以前から)。それより前の回で見つけた形は全部直した。古い版の一致には、別の誤りがたまたま同じ位置に出ていたものも含む。
+
+**残る差**: `bb789c2f` に残る、`94d9b7f2` では合っていた形は 1 つ: `sizeof(__typeof__(__attribute__((vector_size(16))) _Atomic(int) [2][]))`(指定子のベクトルの誤り → 配列の要素の誤り)。このほか §12.22.24 の「残る差」で直っていないものは残る。ARM・AArch64 の攻撃と新しい種の入力は x86-64 以外では回していない。
